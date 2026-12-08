@@ -15,6 +15,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.foundation.layout.Box
+import com.brendon978.menulauncher.settings.effectiveClockFont
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -49,7 +51,16 @@ import com.brendon978.menulauncher.home.HomeScreen
 import com.brendon978.menulauncher.home.SCREEN_TIME_MIN_GAP
 import com.brendon978.menulauncher.home.SearchScreen
 import com.brendon978.menulauncher.home.hasUsageAccess
-import com.brendon978.menulauncher.home.queryScreenTime
+import com.brendon978.menulauncher.home.formatScreenTime
+import com.brendon978.menulauncher.home.queryScreenMillis
+import com.brendon978.menulauncher.home.screenTimeLimitToComment
+import com.brendon978.menulauncher.home.screenTimeLine
+import com.brendon978.menulauncher.home.hasPet
+import com.brendon978.menulauncher.pet.FocusEvent
+import com.brendon978.menulauncher.pet.FocusState
+import com.brendon978.menulauncher.pet.GlitchFocus
+import com.brendon978.menulauncher.pet.GlitchFocusLive
+import com.brendon978.menulauncher.pet.GlitchFocusStore
 import com.brendon978.menulauncher.home.shouldRefreshScreenTime
 import com.brendon978.menulauncher.icons.AppFilter
 import com.brendon978.menulauncher.icons.IconRenderer
@@ -74,6 +85,7 @@ import com.brendon978.menulauncher.settings.LauncherSettings
 import com.brendon978.menulauncher.settings.SettingsRepository
 import com.brendon978.menulauncher.settings.usesTorchGesture
 import com.brendon978.menulauncher.settingsui.SettingsScreen
+import com.brendon978.menulauncher.settingsui.withPickedFavorites
 import com.brendon978.menulauncher.wallpaper.WallpaperApplier
 import com.brendon978.menulauncher.wallpaper.rotationDue
 import kotlinx.coroutines.flow.collectLatest
@@ -113,7 +125,10 @@ class MainActivity : ComponentActivity() {
     }
     private val resetSignal = mutableIntStateOf(0)
     private val screen = mutableStateOf<Screen>(Screen.Home)
+    /** Tela dos Ajustes pedida de fora (o cartão "Visual" do menu do Glitch abre o Estúdio). */
+    private val settingsStart = mutableStateOf(com.brendon978.menulauncher.settingsui.SettingsPage.MAIN)
     private val sheetFor = mutableStateOf<AppEntry?>(null)
+    private val addingFavorites = mutableStateOf(false)
     private val renaming = mutableStateOf<AppEntry?>(null)
     private val foldering = mutableStateOf<AppEntry?>(null)
     private val isDefaultHome = mutableStateOf(false)
@@ -121,6 +136,10 @@ class MainActivity : ComponentActivity() {
     private val hasUsageStats = mutableStateOf(false)
     private val screenTime = mutableStateOf<String?>(null)
     private var screenTimeQueried = 0L
+    private lateinit var focusStore: GlitchFocusStore
+    private val focus = mutableStateOf(FocusState())
+    /** Apps barrados neste foco: no primeiro ele ensina a segurar para abrir mesmo assim. */
+    private var focusBlocks = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,6 +149,7 @@ class MainActivity : ComponentActivity() {
         musicRepo = MusicRepository(this)
         aiRepo = AiRepository(this)
         voice = VoiceCapture(this)
+        focusStore = GlitchFocusStore(applicationContext)
         if (BuildConfig.DEBUG) petDebug = com.brendon978.menulauncher.pet.PetDebug.register(this)
         renderer = IconRenderer(
             this,
@@ -145,8 +165,31 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch { settingsRepo.settings.collect { settingsSnapshot = it } }
         lifecycleScope.launch { com.brendon978.menulauncher.pet.GlitchTalk.requests.collect { talkThroughGlitch() } }
+        lifecycleScope.launch { GlitchFocusLive.requests.collect { focusShortcut() } }
+        lifecycleScope.launch {
+            com.brendon978.menulauncher.pet.GlitchSignals.openStudio.collect {
+                settingsStart.value = com.brendon978.menulauncher.settingsui.SettingsPage.STUDIO
+                screen.value = Screen.Settings
+            }
+        }
         watchScreenTime()
-        setContent { MaterialTheme(colorScheme = LAUNCHER_COLORS) { Content() } }
+        watchFocus()
+        setContent { LauncherTheme { Content() } }
+    }
+
+    /** Tema do launcher: fonte do app em toda a tipografia, fonte do relógio e estilo dos ícones. */
+    @androidx.compose.runtime.Composable
+    private fun LauncherTheme(content: @androidx.compose.runtime.Composable () -> Unit) {
+        val s by settingsRepo.settings.collectAsState(initial = null)
+        val appFont = s?.appFont
+        val typography = remember(appFont) { com.brendon978.menulauncher.ui.launcherTypography(appFont) }
+        MaterialTheme(colorScheme = LAUNCHER_COLORS, typography = typography) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.brendon978.menulauncher.ui.LocalClockFont provides s?.effectiveClockFont(),
+                com.brendon978.menulauncher.ui.LocalIconStyle provides (s?.iconStyle ?: com.brendon978.menulauncher.settings.IconStyle.OUTLINE),
+                content = content,
+            )
+        }
     }
 
     @androidx.compose.runtime.Composable
@@ -217,11 +260,13 @@ class MainActivity : ComponentActivity() {
                     strokeColor = stroke,
                     renderer = renderer,
                     resetSignal = resetSignal.intValue,
-                    onLaunch = {
-                        launchCounted(it.key)
+                    onLaunch = { openApp(it.key) },
+                    onAppLongPress = ::appLongPress,
+                    onEmptyLongPress = {
+                        settingsStart.value = com.brendon978.menulauncher.settingsui.SettingsPage.MAIN
+                        screen.value = Screen.Settings
                     },
-                    onAppLongPress = { sheetFor.value = it },
-                    onEmptyLongPress = { screen.value = Screen.Settings },
+                    onAddFavorites = { addingFavorites.value = true },
                     onSearch = { screen.value = Screen.Search },
                     onSwipeDown = { runGesture(settings.gestureDown, torch) },
                     onSwipeUp = { runGesture(settings.gestureUp, torch) },
@@ -229,6 +274,7 @@ class MainActivity : ComponentActivity() {
                     screenTime = screenTime.value,
                     onNoteChange = { text -> updateSettings { it.copy(noteText = text) } },
                     musicPlaying = music?.playing == true,
+                    focusEndsAt = focus.value.endsAt,
                     // Na grade o símbolo fica no meio dos ícones e parece parte do fundo: só no modo uma mão.
                     overlay = { if (settings.mode == HomeMode.ONE_HAND) AiOverlay(settings, apps, stroke) },
                     // Pedido do Brendon: controles logo abaixo do cartão, no topo (modo uma mão).
@@ -241,13 +287,24 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                 )
-            if (screen.value != Screen.Home) Box(
+            // busca, Ajustes e ícones entram subindo de leve com esmaecer; saem só esmaecendo
+            androidx.compose.animation.AnimatedContent(
+                targetState = screen.value,
+                transitionSpec = {
+                    (androidx.compose.animation.fadeIn(com.brendon978.menulauncher.ui.Motion.fade()) +
+                        androidx.compose.animation.slideInVertically(com.brendon978.menulauncher.ui.Motion.offset) { it / 14 }) togetherWith
+                        androidx.compose.animation.fadeOut(com.brendon978.menulauncher.ui.Motion.fade(com.brendon978.menulauncher.ui.Motion.SHORT))
+                },
+                contentKey = { it::class },
+                label = "tela",
+            ) { target ->
+            if (target != Screen.Home) Box(
                 Modifier
                     .fillMaxSize()
                     // toque na tela de cima não vaza para a tela inicial
                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
             ) {
-            when (val s = screen.value) {
+            when (val s = target) {
                 Screen.Home -> Unit
                 Screen.Search -> SearchScreen(
                     apps = labeledApps,
@@ -255,10 +312,11 @@ class MainActivity : ComponentActivity() {
                     strokeColor = stroke,
                     renderer = renderer,
                     onLaunch = {
-                        launchCounted(it.key)
+                        // barrado: volta para a tela inicial antes, para o Glitch falar lá
                         screen.value = Screen.Home
+                        openApp(it.key)
                     },
-                    onAppLongPress = { sheetFor.value = it },
+                    onAppLongPress = ::appLongPress,
                 )
                 Screen.Settings -> SettingsScreen(
                     settings = settings,
@@ -267,6 +325,9 @@ class MainActivity : ComponentActivity() {
                     hasUsageAccess = hasUsageStats.value,
                     onSetDefaultLauncher = ::requestHomeRole,
                     visitColor = Color(stroke),
+                    focus = focus.value,
+                    onStartFocus = ::startFocus,
+                    onStopFocus = ::stopFocus,
                     aiSection = {
                         val candidates = remember { aiRepo.discover() }
                         AiChooser(candidates, apps, settings.aiPackage) { pkg, act ->
@@ -283,6 +344,9 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onClose = { screen.value = Screen.Home },
+                    renderer = renderer,
+                    strokeColor = stroke,
+                    startPage = settingsStart.value,
                 )
                 is Screen.IconPicker -> IconPickerScreen(
                     appLabel = s.entry.label,
@@ -300,10 +364,28 @@ class MainActivity : ComponentActivity() {
             }
             }
             }
+            }
+
+            // "+ Adicionar" da tela inicial: o mesmo seletor dos Ajustes, na lista do horário de agora
+            if (addingFavorites.value) {
+                val profile = remember { currentProfile() }
+                com.brendon978.menulauncher.settingsui.FavoritesPickerSheet(
+                    apps = labeledApps, settings = settings, profile = profile, renderer = renderer, strokeColor = stroke,
+                    onApply = { picked ->
+                        addingFavorites.value = false
+                        updateSettings { st -> st.withPickedFavorites(profile, picked) }
+                    },
+                    onDismiss = { addingFavorites.value = false },
+                )
+            }
+            // "Bloquear tela" sem o serviço ligado: explica e leva à Acessibilidade
+            val lockHelp by com.brendon978.menulauncher.system.LockRequest.showHelp.collectAsState()
+            if (lockHelp) com.brendon978.menulauncher.system.LockHelpSheet { com.brendon978.menulauncher.system.LockRequest.showHelp.value = false }
 
             sheetFor.value?.let { entry ->
                 AppActionsSheet(
                     label = entry.label,
+                    icon = { com.brendon978.menulauncher.home.AppIcon(entry, settings.iconOverrides[entry.key], stroke, 26.dp, renderer, style = com.brendon978.menulauncher.settings.IconStyle.OUTLINE) },
                     isFavorite = entry.key in settings.activeFavorites(currentProfile()),
                     canUninstall = canUninstall(entry.key),
                     onToggleFavorite = { updateSettings { it.editFavorites(currentProfile()) { f -> FavoritesOps.toggle(f, entry.key) } } },
@@ -349,8 +431,93 @@ class MainActivity : ComponentActivity() {
     /** Abre o app e registra: conta para "mais usados" e para o Glitch notar trabalho. */
     private fun launchCounted(key: com.brendon978.menulauncher.apps.AppKey) {
         com.brendon978.menulauncher.pet.GlitchSignals.lastLaunch = key.packageName to System.currentTimeMillis()
-        appRepo.launch(key)
+        // o app cresce a partir do item tocado (sem animação se o sistema estiver com elas desligadas)
+        val origin = com.brendon978.menulauncher.home.LaunchOrigin.take()
+        val options = origin?.takeIf { com.brendon978.menulauncher.home.animationsOn(this) }?.let {
+            android.app.ActivityOptions.makeScaleUpAnimation(window.decorView, it.left, it.top, it.width(), it.height()).toBundle()
+        }
+        appRepo.launch(key, origin, options)
         updateSettings { st -> st.copy(usage = com.brendon978.menulauncher.settings.Usage.bump(st.usage, key)) }
+    }
+
+    /** Abrir pelo toque: durante o foco, o que não está liberado fica barrado e o Glitch avisa. */
+    private fun openApp(key: AppKey) {
+        val now = System.currentTimeMillis()
+        val f = focus.value
+        if (GlitchFocus.canOpen(f, now, key.packageName, focusAllowed())) {
+            launchCounted(key)
+            return
+        }
+        glitchSays(GlitchFocus.blockedLine(f, now, first = focusBlocks == 0, random = kotlin.random.Random))
+        focusBlocks++
+    }
+
+    /** Segurar: abre as ações do app; durante o foco, segurar um app barrado abre mesmo assim (furou o foco). */
+    private fun appLongPress(entry: AppEntry) {
+        val now = System.currentTimeMillis()
+        if (GlitchFocus.canOpen(focus.value, now, entry.key.packageName, focusAllowed())) {
+            sheetFor.value = entry
+            return
+        }
+        lifecycleScope.launch { focusStore.updateFocus { GlitchFocus.breakFocus(it) } }
+        GlitchFocusLive.events.tryEmit(FocusEvent.Broke)
+        screen.value = Screen.Home
+        launchCounted(entry.key)
+    }
+
+    private fun focusAllowed(): Set<String> =
+        GlitchFocus.allowedPackages(settingsRepo.defaultFavorites(appRepo.apps.value), settingsSnapshot?.focusAllowed.orEmpty())
+
+    /** Com o Glitch na tela, ele fala no balão; na grade (ou com ele desligado), vira Toast. */
+    private fun glitchSays(line: String) {
+        val s = settingsSnapshot
+        if (screen.value == Screen.Home && s != null && s.mode.hasPet && s.showPet && GlitchFocusLive.petsOnScreen > 0) GlitchFocusLive.events.tryEmit(FocusEvent.Say(line))
+        else toast(line)
+    }
+
+    /** Gesto "Modo foco" e cartão Foco do menu do Glitch: liga o foco ou diz quanto falta. */
+    private fun focusShortcut() {
+        val now = System.currentTimeMillis()
+        if (GlitchFocus.isActive(focus.value, now)) glitchSays("Foco ligado: faltam ${GlitchFocus.remainingText(focus.value, now)}.")
+        else startFocus(settingsSnapshot?.focusMinutes ?: 25)
+    }
+
+    private fun startFocus(minutes: Int) {
+        focusBlocks = 0
+        lifecycleScope.launch { focusStore.updateFocus { GlitchFocus.start(it, minutes, System.currentTimeMillis()) } }
+        glitchSays("${com.brendon978.menulauncher.pet.FOCUS_START_LINES.random()} ($minutes min)")
+    }
+
+    private fun stopFocus() {
+        lifecycleScope.launch { focusStore.updateFocus { GlitchFocus.stop(it) } }
+    }
+
+    /** Foco: segue o gravado e encerra na hora certa (ou ao voltar, se o launcher estava fechado quando acabou). */
+    private fun watchFocus() {
+        lifecycleScope.launch { focusStore.focus.collect { focus.value = it } }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                focusStore.focus.map { it.endsAt }.distinctUntilChanged().collectLatest { endsAt ->
+                    if (endsAt <= 0L) return@collectLatest
+                    kotlinx.coroutines.delay((endsAt - System.currentTimeMillis()).coerceAtLeast(0L))
+                    var ended = false
+                    focusStore.updateFocus { f -> GlitchFocus.settle(f, System.currentTimeMillis()).also { ended = it.second }.first }
+                    if (ended) focusDone()
+                }
+            }
+        }
+    }
+
+    private suspend fun focusDone() {
+        val s = settingsSnapshot
+        if (s != null && s.mode.hasPet && s.showPet && GlitchFocusLive.petsOnScreen > 0) {
+            GlitchFocusLive.events.emit(FocusEvent.Done)
+            return
+        }
+        // sem o Glitch na tela, o vínculo sobe direto na memória dele
+        val store = com.brendon978.menulauncher.pet.GlitchStore(applicationContext)
+        store.save(store.load().let { it.copy(bond = GlitchFocus.bondAfterDone(it.bond)) })
+        toast(com.brendon978.menulauncher.pet.FOCUS_DONE_LINES.random())
     }
 
     private fun runGesture(choice: GestureChoice, torch: com.brendon978.menulauncher.home.Torch?) {
@@ -363,8 +530,10 @@ class MainActivity : ComponentActivity() {
             GestureAction.TORCH -> torch?.toggle?.invoke()
             GestureAction.APP -> choice.app?.let { key ->
                 if (appRepo.activityInfo(key) == null) toast("Esse app não está mais instalado")
-                else runCatching { launchCounted(key) }
+                else runCatching { openApp(key) }
             }
+            GestureAction.FOCUS -> focusShortcut()
+            GestureAction.LOCK -> com.brendon978.menulauncher.system.LockRequest.run()
             GestureAction.NONE -> Unit
         }
     }
@@ -452,8 +621,19 @@ class MainActivity : ComponentActivity() {
         val now = System.currentTimeMillis()
         if (!shouldRefreshScreenTime(now, screenTimeQueried)) return
         screenTimeQueried = now
-        val text = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { queryScreenTime(applicationContext, now) }.getOrNull() }
-        screenTime.value = text
+        val millis = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { queryScreenMillis(applicationContext, now) }.getOrNull() }
+        screenTime.value = millis?.let { formatScreenTime(it) }
+        if (millis != null) commentScreenTime(millis, now)
+    }
+
+    /** Passou de 2h, 4h ou 6h: o Glitch comenta, uma vez por limite por dia (só com ele à vista). */
+    private suspend fun commentScreenTime(millis: Long, now: Long) {
+        val s = settingsSnapshot ?: return
+        if (screen.value != Screen.Home || !s.mode.hasPet || !s.showPet || GlitchFocusLive.petsOnScreen == 0) return
+        val nag = focusStore.screenNag().forDay(com.brendon978.menulauncher.pet.todayInt(now))
+        val limit = screenTimeLimitToComment(millis / 60_000, nag.commented) ?: return
+        focusStore.saveScreenNag(nag.mark(limit))
+        GlitchFocusLive.events.emit(FocusEvent.Say(screenTimeLine(limit, kotlin.random.Random), 3_500))
     }
 
     private var rotating = false

@@ -1,6 +1,12 @@
 package com.brendon978.menulauncher.home
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import com.brendon978.menulauncher.ui.Shapes
+import com.brendon978.menulauncher.ui.Space
+import com.brendon978.menulauncher.ui.Surfaces
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -44,10 +50,14 @@ fun QuickNote(text: String, color: Color, onSave: (String) -> Unit) {
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
-            .padding(top = 8.dp)
-            .widthIn(max = 200.dp)
+            .padding(top = Space.m)
+            .widthIn(max = 240.dp)
             .petObstacle("nota")
-            .clickable(remember { MutableInteractionSource() }, indication = null) { editing = true },
+            .clip(Shapes.s)
+            .background(Surfaces.card.copy(alpha = .55f))
+            .border(1.dp, color.copy(alpha = .16f), Shapes.s)
+            .clickable { editing = true }
+            .padding(horizontal = Space.m, vertical = Space.s),
     )
     if (editing) NoteDialog(text, onSave = { onSave(cleanNote(it)); editing = false }, onDismiss = { editing = false })
 }
@@ -59,7 +69,8 @@ private fun NoteDialog(text: String, onSave: (String) -> Unit, onDismiss: () -> 
     LaunchedEffect(Unit) { focus.requestFocus() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF18181B),
+        containerColor = Surfaces.card,
+        shape = Shapes.xl,
         title = { Text("Nota", color = Color.White) },
         text = {
             OutlinedTextField(

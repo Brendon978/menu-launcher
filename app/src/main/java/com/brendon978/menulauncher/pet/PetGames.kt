@@ -96,6 +96,8 @@ object GlitchSignals {
             eaten.remove(pkg)
         }
     }
+    /** O cartão "Visual" do menu dele pede para abrir o Estúdio nos Ajustes. */
+    val openStudio = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     /** Tirou print da tela inicial. */
     val screenshots = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 }

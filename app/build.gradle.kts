@@ -15,6 +15,17 @@ android {
         versionName = "0.5.0"
     }
 
+    buildTypes {
+        release {
+            // R8: encolhe, otimiza e tira recurso sem uso. Assinado com a chave de debug para instalar
+            // por cima da versão já instalada sem apagar os dados.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -36,6 +47,7 @@ dependencies {
     implementation(libs.datastore.preferences)
     implementation(libs.androidsvg)
     implementation(libs.coroutines.android)
+    implementation(libs.profileinstaller)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")

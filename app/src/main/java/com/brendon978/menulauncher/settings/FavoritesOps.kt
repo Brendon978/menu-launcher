@@ -11,6 +11,16 @@ object FavoritesOps {
         return favs.toMutableList().apply { add(to, removeAt(from)) }
     }
 
+    /**
+     * Seleção de vários apps de uma vez: quem já estava e continua marcado fica no mesmo lugar,
+     * quem foi desmarcado sai, e os novos entram no fim, na ordem em que foram marcados.
+     */
+    fun applySelection(current: List<AppKey>, picked: List<AppKey>): List<AppKey> {
+        val keep = picked.toSet()
+        val kept = current.filter { it in keep }
+        return (kept + picked.filter { it !in kept }).distinct()
+    }
+
     fun prune(s: LauncherSettings, installed: Set<AppKey>): LauncherSettings {
         val favs = s.favorites.filter { it in installed }
         val overrides = s.iconOverrides.filterKeys { it in installed }

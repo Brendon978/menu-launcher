@@ -30,7 +30,7 @@ import com.brendon978.menulauncher.wallpaper.WallpaperApplier
 import com.brendon978.menulauncher.wallpaper.WallpaperKind
 import kotlinx.coroutines.launch
 
-/** "Escolher imagem ou vídeo": estático pergunta onde aplicar; animado abre a prévia do sistema. */
+/** Linhas "Escolher imagem ou vídeo" (estático pergunta onde aplicar; animado abre a prévia do sistema) e "Glitch na tela de bloqueio". */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WallpaperSection() {
@@ -72,32 +72,12 @@ fun WallpaperSection() {
         }
     }
 
-    Text(
-        if (busy) "Aplicando…" else "Escolher imagem ou vídeo",
-        color = Color.White,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = !busy) { picker.launch(arrayOf("image/*", "video/*")) }
-            .padding(vertical = 12.dp),
-    )
-    Text(
-        "Imagem: tela inicial, de bloqueio ou as duas. Vídeo ou GIF: animado na tela inicial.",
-        color = Color.White.copy(alpha = 0.5f),
-        fontSize = 12.sp,
-    )
-    Text(
-        "Glitch na tela de bloqueio",
-        color = Color.White,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = !busy) { lockPicker.launch(arrayOf("image/*")) }
-            .padding(top = 12.dp, bottom = 4.dp),
-    )
-    Text(
-        "Escolha a imagem de fundo. A digital e as notificações continuam normais.",
-        color = Color.White.copy(alpha = 0.5f),
-        fontSize = 12.sp,
-    )
+    val tint = SettingsPage.WALLPAPER.tint
+    NavItem("wallpaperPick", Pic.IMAGE, tint, value = if (busy) "Aplicando…" else null, enabled = !busy) {
+        picker.launch(arrayOf("image/*", "video/*"))
+    }
+    RowDivider()
+    NavItem("lockGlitch", Pic.LOCK, tint, enabled = !busy) { lockPicker.launch(arrayOf("image/*")) }
 
     pendingStatic?.let { uri ->
         ModalBottomSheet(

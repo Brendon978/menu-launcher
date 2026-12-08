@@ -44,16 +44,20 @@ private const val BOREDOM_MUSIC = 1f / 120f    // música tira o tédio
 private const val LONGING_UP = 1f / 1_200f     // sem atenção: carente em ~20 min
 private const val CURIOSITY_DECAY = 1f / 240f  // novidade perde a graça em ~4 min
 
-/** As vontades depois de [dtSec] segundos. */
-fun tick(d: Drives, dtSec: Float, ctx: TickCtx): Drives {
-    val drainK = (if (ctx.night) 2f else 1f) * (if (ctx.batteryLow) 2f else 1f)
-    val energy = if (ctx.napping) d.energy + ENERGY_NAP * dtSec else d.energy - ENERGY_DRAIN * drainK * dtSec
-    val boredom = if (ctx.music) d.boredom - BOREDOM_MUSIC * dtSec else d.boredom + BOREDOM_UP * dtSec
+/**
+ * As vontades depois de [dtSec] segundos. [energy] é o jeito de ser (0 a 1, 0,5 o de sempre):
+ * mais energia, o tédio sobe e a novidade passa mais rápido, e ele cansa mais devagar.
+ */
+fun tick(d: Drives, dtSec: Float, ctx: TickCtx, energy: Float = .5f): Drives {
+    val pace = traitPace(energy)
+    val drainK = (if (ctx.night) 2f else 1f) * (if (ctx.batteryLow) 2f else 1f) / pace
+    val nextEnergy = if (ctx.napping) d.energy + ENERGY_NAP * dtSec else d.energy - ENERGY_DRAIN * drainK * dtSec
+    val boredom = if (ctx.music) d.boredom - BOREDOM_MUSIC * dtSec else d.boredom + BOREDOM_UP * pace * dtSec
     return Drives(
-        energy = energy,
+        energy = nextEnergy,
         boredom = boredom,
         longing = d.longing + LONGING_UP * dtSec,
-        curiosity = d.curiosity - CURIOSITY_DECAY * dtSec,
+        curiosity = d.curiosity - CURIOSITY_DECAY * pace * dtSec,
     ).clamped()
 }
 
@@ -67,7 +71,7 @@ fun onEvent(d: Drives, e: GlitchEvent): Drives = when (e) {
  * Escolhe a atividade com mais vontade, com um pouco de sorte (até 0.15) para não ficar previsível.
  * Com vínculo ruim ele fica emburrado e não dança, nem com música.
  */
-fun decide(d: Drives, bond: Float, music: Boolean, random: Random): Activity {
+fun decide(d: Drives, bond: Float, music: Boolean, random: Random, naughty: Float = .5f): Activity {
     val dances = music && bond >= .25f
     val weights = mapOf(
         Activity.NAP to if (d.energy < .3f) (.3f - d.energy) / .3f * 1.2f else 0f,
@@ -77,7 +81,8 @@ fun decide(d: Drives, bond: Float, music: Boolean, random: Random): Activity {
         Activity.SULK to if (bond < .3f) (.3f - bond) / .3f + (if (music) .3f else 0f) else 0f,
         Activity.SAD to if (d.longing > .75f && d.boredom > .5f) (d.longing - .75f) * 4f + (if (bond < .5f) .15f else 0f) else 0f,
         Activity.PLAY to if (d.energy > .5f && d.longing < .6f) (d.boredom - .25f) * 1.2f + (d.energy - .5f) * .3f else 0f,
-        Activity.PRANK to if (d.energy > .35f && d.longing < .5f && d.boredom > .45f) (d.boredom - .4f) * 1.4f else 0f,
+        // travesso (jeito de ser) multiplica a vontade de aprontar: 0 nunca, 0,5 o de sempre, 1 o dobro
+        Activity.PRANK to if (d.energy > .35f && d.longing < .5f && d.boredom > .45f) (d.boredom - .4f) * 1.4f * traitScale(naughty) else 0f,
         Activity.WANDER to .45f,
     )
     return weights.filterValues { it > 0f }
@@ -86,8 +91,8 @@ fun decide(d: Drives, bond: Float, music: Boolean, random: Random): Activity {
 }
 
 /** Tristeza não passa sozinha: ele fica no canto até receber atenção. */
-fun nextActivity(current: Activity, d: Drives, bond: Float, music: Boolean, random: Random): Activity =
-    if (current == Activity.SAD && d.longing > .6f) Activity.SAD else decide(d, bond, music, random)
+fun nextActivity(current: Activity, d: Drives, bond: Float, music: Boolean, random: Random, naughty: Float = .5f): Activity =
+    if (current == Activity.SAD && d.longing > .6f) Activity.SAD else decide(d, bond, music, random, naughty)
 
 /** Vínculo depois de uma reação ao toque: carinho aproxima, raiva afasta. */
 fun bondAfter(bond: Float, r: Reaction): Float = (bond + when (r) {

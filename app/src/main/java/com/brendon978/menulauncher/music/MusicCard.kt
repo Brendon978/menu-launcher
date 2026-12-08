@@ -15,6 +15,11 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import com.brendon978.menulauncher.ui.Radius
+import com.brendon978.menulauncher.ui.Shapes
+import com.brendon978.menulauncher.ui.Space
+import com.brendon978.menulauncher.ui.Surfaces
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,21 +48,23 @@ fun MusicCard(state: MusicState, color: Color, modifier: Modifier = Modifier) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .padding(top = 16.dp)
+            .padding(top = Space.l)
             .fillMaxWidth()
-            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+            .clip(Shapes.m)
+            .background(Surfaces.card.copy(alpha = .55f))
+            .border(1.dp, color.copy(alpha = 0.22f), Shapes.m)
             .songProgressOutline(state, color)
-            .padding(10.dp),
+            .padding(Space.m),
     ) {
         val art = remember(state.art) { state.art?.asImageBitmap() }
         if (art != null) {
-            Image(art, null, contentScale = ContentScale.Crop, modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)))
+            Image(art, null, contentScale = ContentScale.Crop, modifier = Modifier.size(40.dp).clip(Shapes.s))
         } else {
-            Box(Modifier.size(36.dp).border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(8.dp)))
+            Box(Modifier.size(40.dp).background(color.copy(alpha = .1f), Shapes.s).border(1.dp, color.copy(alpha = 0.22f), Shapes.s))
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(Space.m))
         Column {
-            Text(state.title, color = color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(state.title, color = color, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 listOfNotNull(state.artist, state.appLabel).joinToString(" · "),
                 color = color.copy(alpha = 0.6f),
@@ -88,7 +95,7 @@ private fun Modifier.songProgressOutline(state: MusicState, color: Color): Modif
         drawContent()
         if (progress == null || progress <= 0f) return@drawWithContent
         val stroke = 2.dp.toPx()
-        val r = 14.dp.toPx()
+        val r = Radius.m.toPx()
         val inset = stroke / 2
         val w = size.width - stroke
         val h = size.height - stroke

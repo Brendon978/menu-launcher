@@ -255,13 +255,14 @@ class LockWallpaperService : WallpaperService() {
                         armR = if (current == null && now < letterUntil && actsIn(mood)) 40f else it.armR,
                     )
                 }
-                val h = c.height * LOCK_ROBOT_HEIGHT
+                val look = settings?.glitchLook ?: com.brendon978.menulauncher.pet.GlitchLook()
+                val h = c.height * LOCK_ROBOT_HEIGHT * com.brendon978.menulauncher.pet.clampLookScale(look.scale)
                 val w = h * ROBOT_ASPECT
                 val x = c.width * LOCK_ROBOT_X
                 val y = c.height * LOCK_ROBOT_FEET - h
                 if (charging) drawCable(c, x + w * .5f, y + h * .62f, w, stroke)
                 canvasScope.draw(Density(1f), LayoutDirection.Ltr, ComposeCanvas(c), Size(w, h)) {
-                    translate(x, y) { drawRobot(stroke, pose) }
+                    translate(x, y) { drawRobot(stroke, pose, look = look) }
                 }
             } finally {
                 runCatching { holder.unlockCanvasAndPost(c) }

@@ -35,53 +35,6 @@ enum class GameKind(val label: String) {
     PASS("Bola"), HIDE("Esconde-esconde"), TAG("Pega-pega"), JOKENPO("Jokenpô"), BUBBLES("Bolhas"), BUGS("Caça aos bugs"), DUEL("Duelo"), MEMORY("Memória"), FLY("Voo"),
 }
 
-@Composable
-private fun Pill(text: String, color: Color, onClick: () -> Unit) {
-    Text(
-        text,
-        color = color,
-        fontSize = 14.sp,
-        modifier = Modifier
-            .background(Color(0xE60C0C0E), RoundedCornerShape(16.dp))
-            .border(1.dp, color.copy(alpha = .7f), RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-    )
-}
-
-/** Menuzinho de brincadeiras (aparece em cima do Glitch). */
-@Composable
-fun PlayMenu(color: Color, onPick: (GameKind) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier, talkTo: String? = null, onTalk: () -> Unit = {}, onPhoto: () -> Unit = {}) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            "Bora brincar de quê?",
-            color = color,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.background(Color(0xE60C0C0E), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
-        )
-        talkTo?.let { Pill("Falar com $it", color, onTalk) }
-        Pill("Posar para foto", color, onPhoto)
-        GameKind.entries.forEach { g -> Pill(g.label, color) { onPick(g) } }
-        Pill("Nada não", color.copy(alpha = .7f), onClose)
-    }
-}
-
-/** Painel do jokenpô: escolher a mão, ou jogar de novo / parar. */
-@Composable
-fun JokenpoPanel(color: Color, choosing: Boolean, onHand: (Hand) -> Unit, onAgain: () -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (choosing) {
-            Pill("Pedra", color) { onHand(Hand.ROCK) }
-            Pill("Papel", color) { onHand(Hand.PAPER) }
-            Pill("Tesoura", color) { onHand(Hand.SCISSORS) }
-        } else {
-            Pill("De novo", color, onAgain)
-            Pill("Chega", color.copy(alpha = .7f), onStop)
-        }
-    }
-}
-
 /** Post-it que ele cola na tela: quadradinho com a ponta dobrada e o recado. */
 @Composable
 fun PostIt(text: String, color: Color, modifier: Modifier = Modifier) {
@@ -146,24 +99,4 @@ fun DrawScope.drawBug(color: Color, center: Offset, size: Float, t: Float) {
     drawOval(color, Offset(center.x - size * .6f, center.y - size * .85f), androidx.compose.ui.geometry.Size(size * 1.2f, size * 1.7f), style = Stroke(2f))
     drawCircle(color, size * .34f, Offset(center.x, center.y - size))
     drawLine(color, Offset(center.x, center.y - size * .6f), Offset(center.x, center.y + size * .8f), 1.4f)
-}
-
-/** Placar do duelo, no meio da tela. */
-@Composable
-fun DuelPanel(color: Color, message: String, you: Int, him: Int, best: Long, modifier: Modifier = Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            message,
-            color = color,
-            fontSize = 44.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.background(Color(0xCC0C0C0E), RoundedCornerShape(14.dp)).padding(horizontal = 22.dp, vertical = 10.dp),
-        )
-        Text(
-            "Você $you x $him Glitch" + if (best > 0L) "  ·  recorde $best ms" else "",
-            color = color.copy(alpha = .85f),
-            fontSize = 14.sp,
-            modifier = Modifier.padding(top = 8.dp).background(Color(0xCC0C0C0E), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 5.dp),
-        )
-    }
 }

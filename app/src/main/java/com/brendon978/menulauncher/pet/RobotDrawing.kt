@@ -18,14 +18,15 @@ import kotlin.math.sin
 
 /** Rosto na telinha quadrada. */
 /** SURPRISED: pego no colo/voando; DIZZY: tonto depois do arremesso; BLISS: derretendo de carinho. */
-enum class Face { NORMAL, SLEEP, MUSIC, HEART, TIRED, SCAN, GIGGLE, SERIOUS, ANGRY, SURPRISED, DIZZY, BLISS, SAD, ROCK, PAPER, SCISSORS, CONFUSED }
+enum class Face { NORMAL, SLEEP, MUSIC, HEART, TIRED, SCAN, GIGGLE, SERIOUS, ANGRY, SURPRISED, DIZZY, BLISS, SAD, ROCK, PAPER, SCISSORS, CONFUSED, GUARD }
 
 /** Rostos que são um desenho na telinha, não olhos: nada pode ficar por cima. */
-fun Face.isPicture(): Boolean = this in setOf(Face.HEART, Face.MUSIC, Face.ROCK, Face.PAPER, Face.SCISSORS, Face.CONFUSED)
+fun Face.isPicture(): Boolean = this in PICTURE_FACES
+private val PICTURE_FACES = java.util.EnumSet.of(Face.HEART, Face.MUSIC, Face.ROCK, Face.PAPER, Face.SCISSORS, Face.CONFUSED)
 
-/** Os óculos ficam em cima da tela e têm a mesma cor do rosto: com desenho, eles saem até os olhos voltarem. */
+/** Os óculos ficam em cima da tela: com desenho, eles saem até os olhos voltarem. */
 fun visibleAccessory(a: Accessory, face: Face): Accessory =
-    if (a == Accessory.SUNGLASSES && face.isPicture()) Accessory.NONE else a
+    if ((a == Accessory.SUNGLASSES || a == Accessory.GLASSES) && face.isPicture()) Accessory.NONE else a
 
 /** Acessórios do Glitch (tudo liberado, escolhe nos Ajustes). */
 enum class Accessory(val label: String, val choosable: Boolean = true) {
@@ -38,6 +39,8 @@ enum class Accessory(val label: String, val choosable: Boolean = true) {
     WITCH_HAT("Chapéu de bruxa", choosable = false),
     PARTY_HAT("Chapéu de festa", choosable = false),
     UMBRELLA("Guarda-chuva", choosable = false),
+    /** Novos do Estúdio; alguns pedem uma conquista (ver [isUnlocked]). */
+    GLASSES("Óculos"), BEANIE("Gorro"), CAPE("Capa"), CROWN("Coroa"),
 }
 
 /**
@@ -85,7 +88,6 @@ enum class GunHold { NONE, AIM, MARCH }
 /** Proporção do desenho (viewBox do esboço: 120 × 170). */
 const val ROBOT_ASPECT = 120f / 170f
 
-/** Desenha o robozinho do esboço (variante "corpo") em contorno, numa cor só, ocupando o DrawScope inteiro. */
 /** Corpo preenchido de escuro: o Glitch lê bem em qualquer papel de parede. */
 private val BODY = Color(0xFF14171E)
 private val SCREEN = Color(0xFF050608)
@@ -97,9 +99,79 @@ private fun DrawScope.led(c: Color, r: Float, at: Offset) {
     drawCircle(c, r, at)
 }
 
-fun DrawScope.drawRobot(color: Color, pose: RobotPose, height: Float = size.height) {
+/**
+ * Medidas de cada corpo no desenho (120 × 170): tronco, cabeça e orelhas. O clássico é o desenho de sempre;
+ * os pés ficam sempre no chão (y 153), então corpo mais alto sobe a cabeça e o mini fica mais baixo.
+ */
+private class BodyGeo(
+    val top: Float, val x: Float, val w: Float, val h: Float, val r: Float,
+    val headX: Float, val headY: Float, val headW: Float, val headH: Float, val headR: Float,
+    val earL: Float, val earR: Float,
+) {
+    /** Quanto o tronco (e o que vai nele) desce em relação ao clássico. */
+    val chestDy = top - 80f
+    /** Quanto a cabeça desce: a base dela encosta no topo do tronco. */
+    val headDy = top - 80f + (88f - (headY + headH))
+    val hip = top + h
+}
+
+private val GEO_CLASSIC = BodyGeo(80f, 44f, 32f, 44f, 8f, 30f, 26f, 60f, 62f, 14f, 24f, 90f)
+private val GEO_ROUND = BodyGeo(80f, 40f, 40f, 44f, 20f, 28f, 24f, 64f, 66f, 28f, 22f, 92f)
+private val GEO_TALL = BodyGeo(66f, 45f, 30f, 58f, 7f, 33f, 26f, 54f, 62f, 12f, 27f, 87f)
+private val GEO_MINI = BodyGeo(98f, 42f, 36f, 28f, 12f, 28f, 28f, 64f, 58f, 16f, 22f, 92f)
+
+private fun geoOf(b: BodyShape) = when (b) {
+    BodyShape.CLASSIC -> GEO_CLASSIC
+    BodyShape.ROUND -> GEO_ROUND
+    BodyShape.TALL -> GEO_TALL
+    BodyShape.MINI -> GEO_MINI
+}
+
+// traços e formas prontos: nada é criado a cada quadro (as formas só na primeira vez, por causa dos testes sem Android)
+private val LINE = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val THIN = Stroke(1.4f)
+private val SCREEN_EDGE = Stroke(1.8f)
+private val CLAW = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val ACC = Stroke(2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val ACC_THIN = Stroke(1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+/** Pé em cúpula com o centro em x = 0 (cada perna só translada). */
+private val FOOT by lazy { Path().apply {
+    moveTo(-8f, 153f)
+    quadraticTo(-8f, 145f, 0f, 145f)
+    quadraticTo(8f, 145f, 8f, 153f)
+    close()
+} }
+
+/** Antena de raio, na ponta da haste. */
+private val BOLT by lazy { Path().apply {
+    moveTo(62f, 4f); lineTo(55f, 14f); lineTo(60f, 14f); lineTo(57f, 22f); lineTo(65f, 11f); lineTo(60f, 11f); close()
+} }
+
+private val CROWN by lazy { Path().apply {
+    moveTo(38f, 27f); lineTo(38f, 11f); lineTo(47f, 19f); lineTo(60f, 5f); lineTo(73f, 19f); lineTo(82f, 11f); lineTo(82f, 27f); close()
+} }
+
+/** Capa presa no pescoço, caindo atrás do corpo (balança girando no pescoço). */
+private val CAPE by lazy { Path().apply {
+    moveTo(47f, 82f); lineTo(73f, 82f); lineTo(88f, 136f)
+    quadraticTo(60f, 143f, 32f, 136f)
+    close()
+} }
+
+/** Cor própria do Estúdio com o mesmo alfa do traço (para o esmaecer de quem chama continuar valendo). */
+private fun own(argb: Int?, base: Color): Color = if (argb == null) base else Color(argb).copy(alpha = base.alpha)
+
+/**
+ * Desenha o robozinho em contorno, ocupando o DrawScope inteiro (altura [height]).
+ * [look] é o visual do Estúdio; o padrão é o desenho clássico, numa cor só ([color]).
+ */
+fun DrawScope.drawRobot(color: Color, pose: RobotPose, height: Float = size.height, look: GlitchLook = DEFAULT_LOOK) {
     val u = height / 170f
-    val line = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val g = geoOf(look.body)
+    val o = own(look.outline, color)
+    val eye = own(look.eyeColor, color)
+    val det = own(look.detail, color)
     scale(u, u, pivot = Offset.Zero) {
         // de perfil no giro ele não some de vez: no mínimo 8% de largura
         val spin = if (kotlin.math.abs(pose.spin) < .08f) (if (pose.spin < 0f) -.08f else .08f) else pose.spin
@@ -108,45 +180,55 @@ fun DrawScope.drawRobot(color: Color, pose: RobotPose, height: Float = size.heig
         scale(sx, 1f, pivot = Offset(60f, 0f)) {
             translate(left = pose.offsetX, top = -pose.lift) {
                 rotate(pose.tilt, pivot = Offset(60f, 153f)) {
+                    // capa: de frente fica atrás de tudo; de costas, por cima do corpo
+                    if (pose.accessory == Accessory.CAPE && !pose.back) cape(det, g, pose.phase)
                     // pernas sanfonadas com pé em cúpula (giram no quadril)
-                    leg(52f, pose.legL, color, line)
-                    leg(68f, pose.legR, color, line)
+                    leg(52f, pose.legL, g.hip, o)
+                    leg(68f, pose.legR, g.hip, o)
                     // corpo
                     val fat = 10f * pose.belly // a barriga cresce para os dois lados
-                    drawRoundRect(fillFor(color, BODY), Offset(44f - fat, 80f), Size(32f + fat * 2, 44f), CornerRadius(8f + fat))
-                    drawRoundRect(color, Offset(44f - fat, 80f), Size(32f + fat * 2, 44f), CornerRadius(8f + fat), style = line)
-                    if (pose.back) {
-                        // tampa traseira com 4 parafusos
-                        drawRoundRect(color.copy(alpha = color.alpha * .7f), Offset(49f, 88f), Size(22f, 26f), CornerRadius(3f), style = Stroke(1.4f))
-                        for ((sx, sy) in listOf(51.5f to 90.5f, 68.5f to 90.5f, 51.5f to 111.5f, 68.5f to 111.5f)) drawCircle(color, 1f, Offset(sx, sy))
-                    } else if (pose.gun == GunHold.NONE) { // armado, o peito fica livre para a arma aparecer
-                        // painel do peito com LEDs acesos e respiros
-                        drawRoundRect(fillFor(color, SCREEN), Offset(49f, 86f), Size(22f, 14f), CornerRadius(3f))
-                        drawRoundRect(color, Offset(49f, 86f), Size(22f, 14f), CornerRadius(3f), style = Stroke(1.4f))
-                        led(color, 1.9f, Offset(55f, 93f))
-                        led(color.copy(alpha = color.alpha * .55f), 1.9f, Offset(63f, 93f))
-                        val vent = color.copy(alpha = color.alpha * .6f)
-                        drawLine(vent, Offset(51f, 108f), Offset(69f, 108f), 1.6f, StrokeCap.Round)
-                        drawLine(vent, Offset(51f, 114f), Offset(69f, 114f), 1.6f, StrokeCap.Round)
+                    drawRoundRect(fillFor(o, BODY), Offset(g.x - fat, g.top), Size(g.w + fat * 2, g.h), CornerRadius(g.r + fat))
+                    drawRoundRect(o, Offset(g.x - fat, g.top), Size(g.w + fat * 2, g.h), CornerRadius(g.r + fat), style = LINE)
+                    if (pose.accessory == Accessory.CAPE && pose.back) cape(det, g, pose.phase)
+                    translate(0f, g.chestDy) {
+                        if (pose.back) {
+                            // tampa traseira com 4 parafusos
+                            drawRoundRect(o.copy(alpha = o.alpha * .7f), Offset(49f, 88f), Size(22f, 26f.coerceAtMost(g.h - 12f)), CornerRadius(3f), style = THIN)
+                            val by = 88f + 26f.coerceAtMost(g.h - 12f) - 2.5f
+                            drawCircle(o, 1f, Offset(51.5f, 90.5f)); drawCircle(o, 1f, Offset(68.5f, 90.5f))
+                            drawCircle(o, 1f, Offset(51.5f, by)); drawCircle(o, 1f, Offset(68.5f, by))
+                        } else if (pose.gun == GunHold.NONE) { // armado, o peito fica livre para a arma aparecer
+                            // painel do peito com LEDs acesos e respiros
+                            drawRoundRect(fillFor(o, SCREEN), Offset(49f, 86f), Size(22f, 14f), CornerRadius(3f))
+                            drawRoundRect(o, Offset(49f, 86f), Size(22f, 14f), CornerRadius(3f), style = THIN)
+                            led(det, 1.9f, Offset(55f, 93f))
+                            led(det.copy(alpha = det.alpha * .55f), 1.9f, Offset(63f, 93f))
+                            if (g.h >= 40f) { // no mini não cabe
+                                val vent = o.copy(alpha = o.alpha * .6f)
+                                drawLine(vent, Offset(51f, 108f), Offset(69f, 108f), 1.6f, StrokeCap.Round)
+                                drawLine(vent, Offset(51f, 114f), Offset(69f, 114f), 1.6f, StrokeCap.Round)
+                            }
+                        }
+                        when (pose.gun) {
+                            GunHold.AIM -> ak47(o)
+                            GunHold.MARCH -> rotate(-42f, pivot = Offset(60f, 101f)) { ak47Side(o) }
+                            GunHold.NONE -> Unit
+                        }
+                        if (pose.laptop) laptop(o, pose.phase)
+                        if (pose.letter) envelope(o)
+                        bodyAccessory(det, pose.accessory, pose.phase)
+                        // braços sanfonados (por cima da arma: as garrinhas seguram ela) com mão de 3 garrinhas; abertos 10° para fora
+                        val shoulder = (g.w - 32f) / 2f
+                        arm(40f - shoulder, 10f + pose.armL, o)
+                        arm(80f + shoulder, -10f + pose.armR, o)
                     }
-                    when (pose.gun) {
-                        GunHold.AIM -> ak47(color)
-                        GunHold.MARCH -> rotate(-42f, pivot = Offset(60f, 101f)) { ak47Side(color) }
-                        GunHold.NONE -> Unit
-                    }
-                    if (pose.laptop) laptop(color, pose.phase)
-                    if (pose.letter) envelope(color)
-                    bodyAccessory(color, pose.accessory, pose.phase)
-                    // braços sanfonados (por cima da arma: as garrinhas seguram ela) (iguais às pernas) com mão de 3 garrinhas; abertos 10° para fora
-                    arm(40f, 10f + pose.armL, color, line)
-                    arm(80f, -10f + pose.armR, color, line)
                     // cabeça (no esboço: translate(9 2) scale(.85) sobre o desenho da cabeça)
-                    rotate(pose.headTilt, pivot = Offset(60f, 80f)) {
+                    rotate(pose.headTilt, pivot = Offset(60f, g.top)) {
                         // cabeça maior: nesse tamanho é o rosto que dá personalidade
-                        translate(0f, -8f) {
-                            head(color, pose, line)
-                            headAccessory(color, visibleAccessory(pose.accessory, pose.face), pose.back)
-                            if (pose.face == Face.SLEEP && !pose.back) zzz(color, pose.phase)
+                        translate(0f, -8f + g.headDy) {
+                            head(o, eye, det, pose, g, look)
+                            headAccessory(det, visibleAccessory(pose.accessory, pose.face), pose.back, g.headY - 26f)
+                            if (pose.face == Face.SLEEP && !pose.back) zzz(eye, pose.phase)
                         }
                     }
                 }
@@ -156,24 +238,31 @@ fun DrawScope.drawRobot(color: Color, pose: RobotPose, height: Float = size.heig
     }
 }
 
-private fun DrawScope.leg(x: Float, angle: Float, color: Color, line: Stroke) {
-    rotate(angle, pivot = Offset(x, 124f)) {
-        drawLine(color, Offset(x - 4, 124f), Offset(x - 4, 146f), 2.2f, StrokeCap.Round)
-        drawLine(color, Offset(x + 4, 124f), Offset(x + 4, 146f), 2.2f, StrokeCap.Round)
+private val DEFAULT_LOOK = GlitchLook()
+
+private fun DrawScope.cape(c: Color, g: BodyGeo, t: Float) {
+    translate(0f, g.chestDy) {
+        rotate(sin(t * 2.2f) * 3f, pivot = Offset(60f, 82f)) {
+            drawPath(CAPE, fillFor(c, BODY))
+            drawPath(CAPE, c, style = ACC)
+        }
+    }
+}
+
+private fun DrawScope.leg(x: Float, angle: Float, hip: Float, color: Color) {
+    rotate(angle, pivot = Offset(x, hip)) {
+        drawLine(color, Offset(x - 4, hip), Offset(x - 4, 146f), 2.2f, StrokeCap.Round)
+        drawLine(color, Offset(x + 4, hip), Offset(x + 4, 146f), 2.2f, StrokeCap.Round)
         val ring = color.copy(alpha = color.alpha * .8f)
-        var y = 129f
+        var y = hip + 5f
         while (y <= 145f) {
             drawLine(ring, Offset(x - 4, y), Offset(x + 4, y), 1.2f, StrokeCap.Round)
             y += 4f
         }
-        val foot = Path().apply {
-            moveTo(x - 8, 153f)
-            quadraticTo(x - 8, 145f, x, 145f)
-            quadraticTo(x + 8, 145f, x + 8, 153f)
-            close()
+        translate(x, 0f) {
+            drawPath(FOOT, fillFor(color, BODY))
+            drawPath(FOOT, color, style = LINE)
         }
-        drawPath(foot, fillFor(color, BODY))
-        drawPath(foot, color, style = line)
     }
 }
 
@@ -182,7 +271,7 @@ private fun DrawScope.leg(x: Float, angle: Float, color: Color, line: Stroke) {
  * no meio do peito pelas duas mãos. Em contorno, como o resto. Ele nunca atira.
  */
 private fun DrawScope.ak47(c: Color) {
-    val st = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val st = CLAW
     // guarda-mão (o "corpo" da arma visto de frente)
     drawRoundRect(c, Offset(53f, 97f), Size(14f, 12f), CornerRadius(3f), style = st)
     // massa de mira em cima do cano
@@ -240,8 +329,18 @@ private fun DrawScope.laptop(c: Color, t: Float) {
     drawLine(key, Offset(38f, 122f), Offset(82f, 122f), 1.4f, StrokeCap.Round)
     drawLine(key, Offset(35f, 125f), Offset(85f, 125f), 1.4f, StrokeCap.Round)
 }
-private fun DrawScope.headAccessory(c: Color, a: Accessory, back: Boolean) {
-    val st = Stroke(2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+/** Chapéus acompanham o alto da cabeça de cada corpo; óculos e máscara ficam na telinha, que não muda. */
+private val HATS = java.util.EnumSet.of(
+    Accessory.CAP, Accessory.HELMET, Accessory.HEADPHONES, Accessory.UMBRELLA, Accessory.SANTA_HAT, Accessory.WITCH_HAT,
+    Accessory.PARTY_HAT, Accessory.NIGHT_GEAR, Accessory.BEANIE, Accessory.CROWN,
+)
+
+private fun DrawScope.headAccessory(c: Color, a: Accessory, back: Boolean, hatDy: Float = 0f) {
+    if (hatDy != 0f && a in HATS) {
+        translate(0f, hatDy) { headAccessory(c, a, back) }
+        return
+    }
+    val st = ACC
     when (a) {
         Accessory.CAP -> {
             drawPath(Path().apply { moveTo(29f, 34f); quadraticTo(30f, 14f, 60f, 14f); quadraticTo(90f, 14f, 91f, 34f); close() }, c, style = st)
@@ -325,6 +424,31 @@ private fun DrawScope.headAccessory(c: Color, a: Accessory, back: Boolean) {
             drawArc(c, 0f, 180f, false, Offset(46f, 52f), Size(10f, 6f), style = Stroke(1.6f, cap = StrokeCap.Round))
             drawArc(c, 0f, 180f, false, Offset(64f, 52f), Size(10f, 6f), style = Stroke(1.6f, cap = StrokeCap.Round))
         } else drawLine(c, Offset(30f, 56f), Offset(90f, 56f), 3f, StrokeCap.Round)
+        Accessory.GLASSES -> if (!back) {
+            // armação redonda e fina: os olhos continuam aparecendo
+            drawCircle(c, 7f, Offset(51f, 56.5f), style = ACC_THIN)
+            drawCircle(c, 7f, Offset(69f, 56.5f), style = ACC_THIN)
+            drawLine(c, Offset(58f, 55.5f), Offset(62f, 55.5f), 1.6f, StrokeCap.Round)
+            drawLine(c, Offset(38f, 53f), Offset(44f, 55f), 1.6f, StrokeCap.Round)
+            drawLine(c, Offset(76f, 55f), Offset(82f, 53f), 1.6f, StrokeCap.Round)
+        } else drawLine(c, Offset(30f, 54f), Offset(90f, 54f), 1.6f, StrokeCap.Round)
+        Accessory.BEANIE -> {
+            // gorro de lã com barra dobrada e pompom
+            drawArc(fillFor(c, BODY), 180f, 180f, true, Offset(30f, 6f), Size(60f, 46f))
+            drawArc(c, 180f, 180f, false, Offset(30f, 6f), Size(60f, 46f), style = ACC)
+            drawLine(c.copy(alpha = c.alpha * .6f), Offset(46f, 12f), Offset(46f, 26f), 1.4f, StrokeCap.Round)
+            drawLine(c.copy(alpha = c.alpha * .6f), Offset(60f, 7f), Offset(60f, 26f), 1.4f, StrokeCap.Round)
+            drawLine(c.copy(alpha = c.alpha * .6f), Offset(74f, 12f), Offset(74f, 26f), 1.4f, StrokeCap.Round)
+            drawRoundRect(fillFor(c, BODY), Offset(27f, 25f), Size(66f, 10f), CornerRadius(5f))
+            drawRoundRect(c, Offset(27f, 25f), Size(66f, 10f), CornerRadius(5f), style = ACC)
+            drawCircle(c, 5f, Offset(60f, 4f))
+        }
+        Accessory.CROWN -> {
+            drawPath(CROWN, fillFor(c, BODY))
+            drawPath(CROWN, c, style = ACC)
+            drawCircle(c, 2.4f, Offset(38f, 10f)); drawCircle(c, 2.6f, Offset(60f, 4f)); drawCircle(c, 2.4f, Offset(82f, 10f))
+            drawCircle(c, 2f, Offset(60f, 21f), style = ACC_THIN)
+        }
         Accessory.SUNGLASSES -> if (!back) {
             drawRoundRect(c, Offset(43f, 50f), androidx.compose.ui.geometry.Size(15f, 10f), CornerRadius(3f))
             drawRoundRect(c, Offset(62f, 50f), androidx.compose.ui.geometry.Size(15f, 10f), CornerRadius(3f))
@@ -338,12 +462,17 @@ private fun DrawScope.headAccessory(c: Color, a: Accessory, back: Boolean) {
 
 /** Acessórios do corpo (cachecol balançando, gravatinha). */
 private fun DrawScope.bodyAccessory(c: Color, a: Accessory, t: Float) {
-    val st = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val st = CLAW
     when (a) {
         Accessory.SCARF -> {
             drawRoundRect(c, Offset(42f, 79f), androidx.compose.ui.geometry.Size(36f, 6f), CornerRadius(3f), style = st)
             val sway = sin(t * 4f) * 3f
             drawPath(Path().apply { moveTo(68f, 85f); lineTo(70f + sway, 101f); lineTo(75f + sway, 100f); lineTo(73f, 85f) }, c, style = st)
+        }
+        // o fecho da capa, no pescoço (a capa em si fica atrás do corpo)
+        Accessory.CAPE -> {
+            drawLine(c, Offset(47f, 82f), Offset(73f, 82f), 2.4f, StrokeCap.Round)
+            drawCircle(c, 2.6f, Offset(60f, 82f))
         }
         Accessory.BOWTIE -> {
             drawPath(Path().apply { moveTo(60f, 83f); lineTo(51f, 78f); lineTo(51f, 88f); close() }, c)
@@ -356,7 +485,7 @@ private fun DrawScope.bodyAccessory(c: Color, a: Accessory, t: Float) {
 
 /** Cartinha na frente do peito: envelope com a aba em V e um coraçãozinho de selo. */
 private fun DrawScope.envelope(c: Color) {
-    val st = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val st = CLAW
     drawRoundRect(Color(0xFF0C0C0E), Offset(44f, 96f), Size(32f, 20f), CornerRadius(2f))
     drawRoundRect(c, Offset(44f, 96f), Size(32f, 20f), CornerRadius(2f), style = st)
     drawPath(Path().apply { moveTo(44f, 97f); lineTo(60f, 108f); lineTo(76f, 97f) }, c, style = st)
@@ -364,7 +493,7 @@ private fun DrawScope.envelope(c: Color) {
 }
 
 /** Braço de tubo com anéis, girando no ombro (topo), e mão de três garrinhas. */
-private fun DrawScope.arm(x: Float, angle: Float, color: Color, line: Stroke) {
+private fun DrawScope.arm(x: Float, angle: Float, color: Color) {
     rotate(angle, pivot = Offset(x, 90f)) {
         drawLine(color, Offset(x - 3, 90f), Offset(x - 3, 112f), 2f, StrokeCap.Round)
         drawLine(color, Offset(x + 3, 90f), Offset(x + 3, 112f), 2f, StrokeCap.Round)
@@ -375,43 +504,134 @@ private fun DrawScope.arm(x: Float, angle: Float, color: Color, line: Stroke) {
             y += 4f
         }
         // palma + 3 garrinhas abertas
-        drawRoundRect(color, Offset(x - 4.5f, 112f), Size(9f, 5f), CornerRadius(2f), style = Stroke(1.8f))
-        val claw = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawPath(Path().apply { moveTo(x - 3.5f, 117f); lineTo(x - 5.5f, 121.5f) }, color, style = claw)
-        drawPath(Path().apply { moveTo(x, 117f); lineTo(x, 122.5f) }, color, style = claw)
-        drawPath(Path().apply { moveTo(x + 3.5f, 117f); lineTo(x + 5.5f, 121.5f) }, color, style = claw)
+        drawRoundRect(color, Offset(x - 4.5f, 112f), Size(9f, 5f), CornerRadius(2f), style = SCREEN_EDGE)
+        drawLine(color, Offset(x - 3.5f, 117f), Offset(x - 5.5f, 121.5f), CLAW.width, StrokeCap.Round)
+        drawLine(color, Offset(x, 117f), Offset(x, 122.5f), CLAW.width, StrokeCap.Round)
+        drawLine(color, Offset(x + 3.5f, 117f), Offset(x + 5.5f, 121.5f), CLAW.width, StrokeCap.Round)
     }
 }
 
-private fun DrawScope.head(color: Color, pose: RobotPose, line: Stroke) {
-    drawLine(color, Offset(60f, 26f), Offset(60f, 16f), 2.2f, StrokeCap.Round)
-    if (pose.antennaOn) led(color, 3f, Offset(60f, 13f)) else drawCircle(color.copy(alpha = color.alpha * .35f), 3f, Offset(60f, 13f), style = Stroke(1.6f))
-    for (x in listOf(24f, 90f)) {
-        drawRoundRect(fillFor(color, BODY), Offset(x, 46f), Size(6f, 20f), CornerRadius(3f))
-        drawRoundRect(color, Offset(x, 46f), Size(6f, 20f), CornerRadius(3f), style = line)
+/** Antena conforme o Estúdio; [top] é o alto da cabeça (onde a haste nasce). */
+private fun DrawScope.antenna(o: Color, det: Color, on: Boolean, top: Float, style: AntennaStyle) {
+    val off = det.copy(alpha = det.alpha * .35f)
+    when (style) {
+        AntennaStyle.BALL -> {
+            drawLine(o, Offset(60f, top), Offset(60f, 16f), 2.2f, StrokeCap.Round)
+            if (on) led(det, 3f, Offset(60f, 13f)) else drawCircle(off, 3f, Offset(60f, 13f), style = ACC_THIN)
+        }
+        AntennaStyle.BOLT -> {
+            drawLine(o, Offset(60f, top), Offset(60f, 20f), 2.2f, StrokeCap.Round)
+            if (on) {
+                drawCircle(det.copy(alpha = det.alpha * .2f), 8f, Offset(60f, 13f))
+                drawPath(BOLT, det)
+            } else drawPath(BOLT, off, style = ACC_THIN)
+        }
+        AntennaStyle.DOUBLE -> {
+            drawLine(o, Offset(53f, top + 1f), Offset(46f, 15f), 2f, StrokeCap.Round)
+            drawLine(o, Offset(67f, top + 1f), Offset(74f, 15f), 2f, StrokeCap.Round)
+            if (on) {
+                led(det, 2.4f, Offset(45f, 13f)); led(det, 2.4f, Offset(75f, 13f))
+            } else {
+                drawCircle(off, 2.4f, Offset(45f, 13f), style = ACC_THIN); drawCircle(off, 2.4f, Offset(75f, 13f), style = ACC_THIN)
+            }
+        }
+        // sem antena: só a tampinha onde ela ficaria
+        AntennaStyle.NONE -> drawRoundRect(o, Offset(55f, top - 3f), Size(10f, 4f), CornerRadius(2f), style = ACC_THIN)
     }
-    drawRoundRect(fillFor(color, BODY), Offset(30f, 26f), Size(60f, 62f), CornerRadius(14f))
-    drawRoundRect(color, Offset(30f, 26f), Size(60f, 62f), CornerRadius(14f), style = line)
+}
+
+private fun DrawScope.head(o: Color, eye: Color, det: Color, pose: RobotPose, g: BodyGeo, look: GlitchLook) {
+    antenna(o, det, pose.antennaOn, g.headY, look.antenna)
+    drawRoundRect(fillFor(o, BODY), Offset(g.earL, 46f), Size(6f, 20f), CornerRadius(3f))
+    drawRoundRect(det, Offset(g.earL, 46f), Size(6f, 20f), CornerRadius(3f), style = LINE)
+    drawRoundRect(fillFor(o, BODY), Offset(g.earR, 46f), Size(6f, 20f), CornerRadius(3f))
+    drawRoundRect(det, Offset(g.earR, 46f), Size(6f, 20f), CornerRadius(3f), style = LINE)
+    drawRoundRect(fillFor(o, BODY), Offset(g.headX, g.headY), Size(g.headW, g.headH), CornerRadius(g.headR))
+    drawRoundRect(o, Offset(g.headX, g.headY), Size(g.headW, g.headH), CornerRadius(g.headR), style = LINE)
     if (pose.back) {
         // nuca: grade de ventilação e dois parafusos
-        for (y in listOf(46f, 52f, 58f, 64f)) drawLine(color, Offset(44f, y), Offset(76f, y), 1.8f, StrokeCap.Round)
-        drawCircle(color, 1.4f, Offset(40f, 78f)); drawCircle(color, 1.4f, Offset(80f, 78f))
+        var y = 46f
+        while (y <= 64f) { drawLine(o, Offset(44f, y), Offset(76f, y), 1.8f, StrokeCap.Round); y += 6f }
+        drawCircle(o, 1.4f, Offset(40f, 78f)); drawCircle(o, 1.4f, Offset(80f, 78f))
         return
     }
     // telinha preta, levemente iluminada pelo próprio rosto
-    drawRoundRect(fillFor(color, SCREEN), Offset(38f, 36f), Size(44f, 44f), CornerRadius(7f))
+    drawRoundRect(fillFor(o, SCREEN), Offset(38f, 36f), Size(44f, 44f), CornerRadius(7f))
     drawRoundRect(
-        Brush.radialGradient(listOf(color.copy(alpha = color.alpha * .26f), Color.Transparent), Offset(60f, 58f), 30f),
+        Brush.radialGradient(listOf(eye.copy(alpha = eye.alpha * .26f), Color.Transparent), Offset(60f, 58f), 30f),
         Offset(38f, 36f), Size(44f, 44f), CornerRadius(7f),
     )
-    drawRoundRect(color, Offset(38f, 36f), Size(44f, 44f), CornerRadius(7f), style = Stroke(1.8f))
+    drawRoundRect(o, Offset(38f, 36f), Size(44f, 44f), CornerRadius(7f), style = SCREEN_EDGE)
     // o rosto não sai da telinha
-    clipRect(39f, 37f, 81f, 79f) { face(color, pose) }
+    clipRect(39f, 37f, 81f, 79f) { face(eye, pose, look.eyes) }
     // reflexo no canto da tela
-    drawArc(color.copy(alpha = color.alpha * .45f), 180f, 90f, false, Offset(42f, 40f), Size(14f, 14f), style = Stroke(1.5f, cap = StrokeCap.Round))
+    drawArc(o.copy(alpha = o.alpha * .45f), 180f, 90f, false, Offset(42f, 40f), Size(14f, 14f), style = Stroke(1.5f, cap = StrokeCap.Round))
 }
 
-private fun DrawScope.face(c: Color, pose: RobotPose) {
+/** Os olhos do rosto normal, em cada estilo do Estúdio (piscam e seguem o dedo do mesmo jeito). */
+private fun DrawScope.eyes(c: Color, pose: RobotPose, style: EyeStyle) {
+    val open = pose.blink.coerceIn(.1f, 1f)
+    val dx = pose.lookX * 3.5f
+    val dy = pose.lookY * 3f
+    val mouth = c.copy(alpha = c.alpha * .7f)
+    when (style) {
+        EyeStyle.SQUARE -> {
+            val h = 9f * open
+            drawRoundRect(c, Offset(47f + dx, 56.5f - h / 2 + dy), Size(8f, h), CornerRadius(1.2f))
+            drawRoundRect(c, Offset(65f + dx, 56.5f - h / 2 + dy), Size(8f, h), CornerRadius(1.2f))
+            drawRoundRect(mouth, Offset(56f, 69f), Size(8f, 2f), CornerRadius(1.2f))
+        }
+        EyeStyle.ROUND -> {
+            val h = 10f * open
+            drawOval(c, Offset(46f + dx, 56.5f - h / 2 + dy), Size(10f, h))
+            drawOval(c, Offset(64f + dx, 56.5f - h / 2 + dy), Size(10f, h))
+            drawArc(mouth, 20f, 140f, false, Offset(55f, 65f), Size(10f, 6f), style = ACC_THIN)
+        }
+        EyeStyle.VISOR -> {
+            // faixa única e um ponto brilhante correndo para onde ele olha
+            val h = 9f * open
+            drawRoundRect(c.copy(alpha = c.alpha * .3f), Offset(42f, 56.5f - h / 2 + dy), Size(36f, h), CornerRadius(h / 2))
+            drawRoundRect(c, Offset(54f + pose.lookX * 11f, 56.5f - h / 2 + dy), Size(12f, h), CornerRadius(h / 2))
+            drawRoundRect(mouth, Offset(55f, 70f), Size(10f, 1.8f), CornerRadius(1f))
+        }
+        EyeStyle.LED -> {
+            // matriz 3 × 3 de pontinhos; piscando sobra só a linha do meio
+            for (ex in 0..1) {
+                val cx = (if (ex == 0) 51f else 69f) + dx
+                for (row in -1..1) {
+                    if (open < .5f && row != 0) continue
+                    for (col in -1..1) drawCircle(c, 1.2f, Offset(cx + col * 3f, 56.5f + dy + row * 3f * open))
+                }
+            }
+            for (col in -1..1) drawCircle(mouth, 1f, Offset(60f + col * 3f, 70f))
+        }
+        EyeStyle.SLEEPY -> {
+            // pálpebra caída: só a metade de baixo do olho aparece
+            val h = 4.5f * open
+            drawRoundRect(c, Offset(47f + dx, 58f + dy), Size(8f, h), CornerRadius(1.2f))
+            drawRoundRect(c, Offset(65f + dx, 58f + dy), Size(8f, h), CornerRadius(1.2f))
+            drawLine(c, Offset(45.5f + dx, 56.5f + dy), Offset(56.5f + dx, 56.5f + dy), 1.6f, StrokeCap.Round)
+            drawLine(c, Offset(63.5f + dx, 56.5f + dy), Offset(74.5f + dx, 56.5f + dy), 1.6f, StrokeCap.Round)
+            drawRoundRect(mouth, Offset(57f, 70f), Size(6f, 1.8f), CornerRadius(1f))
+        }
+        EyeStyle.ANIME -> {
+            // olhões altos com o brilho recortado no canto
+            val h = 14f * open
+            val glint = fillFor(c, SCREEN)
+            for (i in 0..1) {
+                val cx = if (i == 0) 51f else 69f
+                drawOval(c, Offset(cx - 5.5f + dx, 56f - h / 2 + dy), Size(11f, h))
+                if (open > .5f) {
+                    drawCircle(glint, 2.2f, Offset(cx - 2f + dx, 52.5f + dy))
+                    drawCircle(glint, 1f, Offset(cx + 2.4f + dx, 59f + dy))
+                }
+            }
+            drawArc(mouth, 20f, 140f, false, Offset(57f, 67f), Size(6f, 4f), style = ACC_THIN)
+        }
+    }
+}
+
+private fun DrawScope.face(c: Color, pose: RobotPose, eyeStyle: EyeStyle = EyeStyle.SQUARE) {
     val t = pose.phase
     fun px(x: Float, y: Float, w: Float, h: Float, a: Float = 1f) =
         drawRoundRect(c.copy(alpha = c.alpha * a), Offset(x, y), Size(w, h), CornerRadius(1.2f))
@@ -419,13 +639,7 @@ private fun DrawScope.face(c: Color, pose: RobotPose) {
         drawLine(c, Offset(x1, y1), Offset(x2, y2), w, StrokeCap.Round)
 
     when (pose.face) {
-        Face.NORMAL -> {
-            val h = 9f * pose.blink.coerceIn(.1f, 1f)
-            val dx = pose.lookX * 3.5f
-            val dy = pose.lookY * 3f
-            px(47f + dx, 56.5f - h / 2 + dy, 8f, h); px(65f + dx, 56.5f - h / 2 + dy, 8f, h)
-            px(56f, 69f, 8f, 2f, .7f)
-        }
+        Face.NORMAL -> eyes(c, pose, eyeStyle)
         Face.SLEEP -> { px(45f, 57f, 10f, 2.6f); px(65f, 57f, 10f, 2.6f) }
         Face.MUSIC -> listOf(44f, 51f, 58f, 65f, 72f).forEachIndexed { i, x ->
             val k = .25f + .75f * ((sin(t * 9f + i * 1.7f) + 1f) / 2f)
@@ -499,6 +713,14 @@ private fun DrawScope.face(c: Color, pose: RobotPose) {
             drawCircle(c, 1.6f, Offset(60f, 70f))
         }
         Face.SERIOUS -> { px(46f, 56f, 9f, 3f); px(65f, 56f, 9f, 3f); ln(55f, 70f, 65f, 70f) }
+        // de guarda no foco: olhos estreitos e firmes, sobrancelha reta e um bipe de vigia passando devagar
+        Face.GUARD -> {
+            px(46f, 55f, 10f, 4f); px(64f, 55f, 10f, 4f)
+            ln(45f, 50f, 57f, 51.5f, 2f); ln(75f, 50f, 63f, 51.5f, 2f)
+            ln(55f, 69f, 65f, 69f, 1.8f)
+            val k = (t * .5f) % 1f
+            px(44f + 32f * k, 64f, 2f, 1.4f, .7f)
+        }
         Face.ANGRY -> {
             px(47f, 56f, 8f, 6f); px(65f, 56f, 8f, 6f)
             ln(45f, 50f, 56f, 54f, 2.4f); ln(75f, 50f, 64f, 54f, 2.4f)

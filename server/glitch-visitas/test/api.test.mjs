@@ -61,7 +61,7 @@ test("visita chega uma vez, com o perfil de quem mandou", async () => {
   const [a, b] = await dupla();
   assert.equal((await api("POST", "/v1/visits", { conta: a, body: { to: b.code } })).status, 201);
   const r = await api("POST", "/v1/visits/claim", { conta: b });
-  assert.deepEqual(r.json.visitas, [{ code: a.code, name: "Ana", color: "#7FB7A4", accessory: "CAP", buddy: "CAT" }]);
+  assert.deepEqual(r.json.visitas, [{ code: a.code, name: "Ana", color: "#7FB7A4", accessory: "CAP", buddy: "CAT", look: "" }]);
   assert.deepEqual((await api("POST", "/v1/visits/claim", { conta: b })).json.visitas, []);
 });
 
@@ -84,4 +84,14 @@ test("apagar a conta some com tudo", async () => {
   assert.equal((await api("DELETE", "/v1/me", { conta: a })).status, 200);
   assert.equal((await api("GET", "/v1/friends", { conta: a })).status, 401);
   assert.deepEqual((await api("GET", "/v1/friends", { conta: b })).json.amigos, []);
+});
+
+test("visual do Estúdio é opcional, vai junto na visita e recusa lixo", async () => {
+  const [a, b] = await dupla();
+  const look = "body=ROUND;scale=1.1;eyes=LED;antenna=BOLT;outline=#FF7FB7A4";
+  assert.equal((await api("PUT", "/v1/me", { conta: a, body: { ...P, name: "Ana", look } })).status, 200);
+  assert.equal((await api("PUT", "/v1/me", { conta: a, body: { ...P, name: "Ana", look: "<script>" } })).status, 400);
+  await api("POST", "/v1/visits", { conta: a, body: { to: b.code } });
+  const r = await api("POST", "/v1/visits/claim", { conta: b });
+  assert.equal(r.json.visitas[0].look, look);
 });

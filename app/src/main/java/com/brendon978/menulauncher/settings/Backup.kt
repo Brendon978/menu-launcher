@@ -1,6 +1,10 @@
 package com.brendon978.menulauncher.settings
 
 import com.brendon978.menulauncher.apps.AppKey
+import com.brendon978.menulauncher.pet.GlitchLookCodec
+import com.brendon978.menulauncher.pet.GlitchTraitsCodec
+import com.brendon978.menulauncher.pet.focusMinutesOrDefault
+import com.brendon978.menulauncher.pet.glitchName
 import com.brendon978.menulauncher.wallpaper.WallpaperInterval
 import java.io.StringReader
 import java.io.StringWriter
@@ -60,6 +64,21 @@ object Backup {
         p["wallpaperLastChange"] = s.wallpaperLastChange.toString()
         p["wallpaperLastImage"] = s.wallpaperLastImage
         p["glitchBuddy"] = s.glitchBuddy
+        s.clockStyle?.let { p["clockStyle"] = it.name }
+        p["panelSide"] = s.panelSide.name
+        p["panelOpacity"] = s.panelOpacity.toString()
+        p["focusMinutes"] = s.focusMinutes.toString()
+        p["focusAllowed"] = s.focusAllowed.joinToString("\n") { it.encode() }
+        p["iconStyle"] = s.iconStyle.name
+        s.clockFont?.let { p["clockFont"] = it.name }
+        s.appFont?.let { p["appFont"] = it.name }
+        s.clockAlignH?.let { p["clockAlignH"] = it.name }
+        s.clockAlignV?.let { p["clockAlignV"] = it.name }
+        p["alphabetAutoHide"] = s.alphabetAutoHide.toString()
+        p["quickActions"] = QuickActionsOps.encode(s.quickActions)
+        p["glitchName"] = s.glitchName
+        p["glitchLook"] = GlitchLookCodec.encode(s.glitchLook)
+        p["glitchTraits"] = GlitchTraitsCodec.encode(s.glitchTraits)
         extra.forEach { (k, v) -> p[k] = v }
         return StringWriter().also { p.store(it, "menu-launcher") }.toString()
     }
@@ -122,6 +141,21 @@ object Backup {
             wallpaperLastChange = p.getProperty("wallpaperLastChange")?.toLongOrNull() ?: d.wallpaperLastChange,
             wallpaperLastImage = p.getProperty("wallpaperLastImage") ?: d.wallpaperLastImage,
             glitchBuddy = p.getProperty("glitchBuddy") ?: d.glitchBuddy,
+            clockStyle = p.getProperty("clockStyle")?.let { runCatching { ClockStyle.valueOf(it) }.getOrNull() },
+            panelSide = runCatching { PanelSide.valueOf(p.getProperty("panelSide")) }.getOrDefault(d.panelSide),
+            panelOpacity = p.getProperty("panelOpacity")?.toFloatOrNull()?.let { clampPanelOpacity(it) } ?: d.panelOpacity,
+            focusMinutes = p.getProperty("focusMinutes")?.toIntOrNull()?.let { focusMinutesOrDefault(it) } ?: d.focusMinutes,
+            focusAllowed = lines("focusAllowed").mapNotNull { AppKey.decode(it) }.toSet(),
+            iconStyle = runCatching { IconStyle.valueOf(p.getProperty("iconStyle")) }.getOrDefault(d.iconStyle),
+            clockFont = p.getProperty("clockFont")?.let { runCatching { LauncherFont.valueOf(it) }.getOrNull() },
+            appFont = p.getProperty("appFont")?.let { runCatching { LauncherFont.valueOf(it) }.getOrNull() },
+            clockAlignH = p.getProperty("clockAlignH")?.let { runCatching { ClockAlignH.valueOf(it) }.getOrNull() },
+            clockAlignV = p.getProperty("clockAlignV")?.let { runCatching { ClockAlignV.valueOf(it) }.getOrNull() },
+            alphabetAutoHide = p.getProperty("alphabetAutoHide")?.toBooleanStrictOrNull() ?: d.alphabetAutoHide,
+            quickActions = QuickActionsOps.decode(p.getProperty("quickActions")),
+            glitchName = p.getProperty("glitchName")?.let { glitchName(it) } ?: d.glitchName,
+            glitchLook = GlitchLookCodec.decode(p.getProperty("glitchLook")),
+            glitchTraits = GlitchTraitsCodec.decode(p.getProperty("glitchTraits")),
         )
     }
 

@@ -18,8 +18,9 @@ class GesturesTest {
         assertFalse(s.listensDoubleTap())
     }
 
-    @Test fun gestoSalvoDeApagarTelaNaoQuebra() {
-        assertEquals(null, GestureChoice.decode("LOCK"))
+    /** "Bloquear tela" voltou por decisão do dono (acessibilidade opcional): o LOCK gravado antes vale de novo. */
+    @Test fun gestoSalvoDeBloquearTelaVoltaComoLock() {
+        assertEquals(GestureChoice(GestureAction.LOCK), GestureChoice.decode("LOCK"))
     }
 
     @Test fun escolhaNosGestosValeNosDoisToques() {

@@ -52,6 +52,17 @@ import com.brendon978.menulauncher.apps.calc
 import com.brendon978.menulauncher.apps.searchApps
 import com.brendon978.menulauncher.icons.IconRenderer
 import com.brendon978.menulauncher.settings.LauncherSettings
+import com.brendon978.menulauncher.settings.IconStyle
+import com.brendon978.menulauncher.ui.Glyph
+import com.brendon978.menulauncher.ui.Ink
+import com.brendon978.menulauncher.ui.LocalIconStyle
+import com.brendon978.menulauncher.ui.Motion
+import com.brendon978.menulauncher.ui.Shapes
+import com.brendon978.menulauncher.ui.Space
+import com.brendon978.menulauncher.ui.Surfaces
+import com.brendon978.menulauncher.ui.Type
+import com.brendon978.menulauncher.ui.themed
+import androidx.compose.foundation.layout.heightIn
 
 /**
  * Buscador de apps: campo embaixo (zona do polegar, sobe com o teclado) e resultados logo acima,
@@ -81,11 +92,11 @@ fun SearchScreen(
         verticalArrangement = Arrangement.Bottom,
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xE60C0C0E))
+            .background(Surfaces.scrim)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
-            .padding(horizontal = 22.dp, vertical = 12.dp),
+            .padding(horizontal = Space.xl - 2.dp, vertical = Space.m),
     ) {
         LazyColumn(
             reverseLayout = true, // o primeiro resultado fica colado no campo
@@ -99,52 +110,35 @@ fun SearchScreen(
                     renderer = renderer,
                     onClick = { onLaunch(entry) },
                     onLongClick = { onAppLongPress(entry) },
+                    modifier = Modifier.animateItem(fadeInSpec = Motion.fade(Motion.SHORT), placementSpec = Motion.offset, fadeOutSpec = Motion.fade(Motion.SHORT)),
                 )
             }
         }
         val lineColor = Color(strokeColor)
         contacts.forEach { (name, uri) ->
-            ResultLine("Contato · $name", lineColor) {
+            ResultLine(name, "Contato", Glyph.PERSON, lineColor) {
                 runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
         }
         system.forEach { t ->
-            ResultLine("Ajuste · ${t.label}", lineColor) {
+            ResultLine(t.label, "Ajuste do sistema", Glyph.GEAR, lineColor) {
                 runCatching { context.startActivity(android.content.Intent(t.action).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
         }
         if (query.isNotBlank() && results.isEmpty() && math == null && contacts.isEmpty() && system.isEmpty()) {
-            Text("Nenhum app com “$query”", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
+            Text("Nenhum app com “$query”", style = Type.caption.themed(), color = Ink.secondary, modifier = Modifier.padding(vertical = Space.s))
         }
         // conta: mostra o resultado; tocar copia
         math?.let { r ->
-            Text(
-                "= $r",
-                color = lineColor,
-                fontSize = 30.sp,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Light,
-                modifier = Modifier
-                    .clickable {
-                        context.getSystemService(android.content.ClipboardManager::class.java)
-                            .setPrimaryClip(android.content.ClipData.newPlainText("conta", r))
-                        android.widget.Toast.makeText(context, "Copiado", android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                    .padding(vertical = 8.dp),
-            )
+            ResultLine("= $r", "Tocar copia o resultado", Glyph.EQUALS, lineColor, big = true) {
+                context.getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("conta", r))
+                android.widget.Toast.makeText(context, "Copiado", android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
         // buscar na web com o que foi digitado
         if (query.isNotBlank() && math == null) {
-            Text(
-                "Buscar “${query.trim()}” na web",
-                color = lineColor.copy(alpha = .8f),
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { searchWeb(context, query.trim()) }
-                    .padding(vertical = 10.dp),
-            )
+            ResultLine("“${query.trim()}”", "Buscar na web", Glyph.GLOBE, lineColor) { searchWeb(context, query.trim()) }
         }
         SearchField(
             value = query,
@@ -158,16 +152,35 @@ fun SearchScreen(
     }
 }
 
+/** Resultado que não é app: ícone no mesmo estilo e na mesma coluna dos apps, texto e o tipo embaixo. */
 @Composable
-private fun ResultLine(text: String, color: Color, onClick: () -> Unit) {
-    Text(
-        text,
-        color = color,
-        fontSize = 15.sp,
-        maxLines = 1,
-        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
-    )
+private fun ResultLine(text: String, kind: String, glyph: Glyph, color: Color, big: Boolean = false, onClick: () -> Unit) {
+    val style = LocalIconStyle.current
+    val box = iconBoxSize(24.dp, style)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(Shapes.s)
+            .clickable(onClick = onClick)
+            .padding(vertical = Space.xs),
+    ) {
+        IconFrame(color, box, style) {
+            Canvas(Modifier.size(iconGlyphSize(24.dp, style) * .78f)) { glyph.draw(this, if (style == IconStyle.SOLID) Ink.onAccent else color) }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text,
+                color = color,
+                style = (if (big) Type.title else Type.body).themed(),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            Text(kind, style = Type.caption.themed(), color = Ink.secondary, maxLines = 1)
+        }
+    }
 }
 
 /** Até 3 contatos que batem com o texto; sem permissão ou sem texto, nada. */
@@ -202,7 +215,7 @@ private fun SearchField(
         value = value,
         onValueChange = onValueChange,
         singleLine = true,
-        textStyle = TextStyle(color = color, fontSize = 17.sp),
+        textStyle = TextStyle(color = color, fontSize = 17.sp).themed(),
         cursorBrush = SolidColor(color),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
         keyboardActions = KeyboardActions(onGo = { onGo() }),
@@ -239,7 +252,7 @@ private fun SearchPillFrame(
     onClick: (() -> Unit)? = null,
     inner: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(28.dp)
+    val shape = Shapes.xl
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
@@ -247,9 +260,9 @@ private fun SearchPillFrame(
             .height(56.dp)
             .clip(shape)
             .then(if (onClick != null) Modifier.clickable(onClickLabel = "Buscar app", onClick = onClick) else Modifier)
-            .background(Color.White.copy(alpha = 0.08f))
+            .background(Surfaces.card.copy(alpha = .92f))
             .border(1.dp, color.copy(alpha = 0.3f), shape)
-            .padding(start = 18.dp, end = 6.dp),
+            .padding(start = Space.l + 2.dp, end = Space.s - 2.dp),
     ) {
         Canvas(Modifier.size(18.dp)) {
             val w = size.width
@@ -258,7 +271,7 @@ private fun SearchPillFrame(
             drawCircle(c, radius = w * 0.33f, center = Offset(w * 0.42f, w * 0.42f), style = Stroke(stroke))
             drawLine(c, Offset(w * 0.67f, w * 0.67f), Offset(w * 0.92f, w * 0.92f), stroke, StrokeCap.Round)
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(Space.m))
         Box(Modifier.weight(1f)) {
             if (showPlaceholder) Text("Buscar app", color = color.copy(alpha = 0.45f), fontSize = 17.sp)
             inner()

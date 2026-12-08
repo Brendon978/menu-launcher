@@ -51,37 +51,6 @@ fun memoryTap(sequence: List<Int>, position: Int, pad: Int): MemoryTap = when {
 /** Cada rodada acende um pouco mais rápido. */
 fun memoryFlashMs(length: Int): Long = (560L - length * 28L).coerceAtLeast(230L)
 
-@Composable
-fun MemoryPanel(color: Color, lit: Int?, enabled: Boolean, score: Int, best: Int, onPad: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            if (enabled) "Sua vez!" else "Olha bem...",
-            color = color,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.background(Color(0xCC0C0C0E), RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 6.dp),
-        )
-        for (row in 0..1) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            for (col in 0..1) {
-                val pad = row * 2 + col
-                Box(
-                    Modifier
-                        .size(82.dp)
-                        .background(if (lit == pad) color else Color(0xCC0C0C0E), RoundedCornerShape(16.dp))
-                        .border(2.dp, color, RoundedCornerShape(16.dp))
-                        .clickable(remember { MutableInteractionSource() }, indication = null, enabled = enabled) { onPad(pad) },
-                )
-            }
-        }
-        Text(
-            "Rodada $score" + if (best > 0) "  ·  recorde $best" else "",
-            color = color.copy(alpha = .85f),
-            fontSize = 14.sp,
-            modifier = Modifier.background(Color(0xCC0C0C0E), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 5.dp),
-        )
-    }
-}
-
 // ---- voo ----
 
 /** Um muro com abertura: o centro da abertura é [gapY]. */
@@ -143,7 +112,7 @@ fun DrawScope.drawFlyWalls(color: Color, s: FlyState, world: FlyWorld) {
 
 private val HAPPY_IDLE = listOf("Tô de boa aqui.", "Você é legal, sabia?", "Essa tela é minha casa.", "Melhor humano.", "Hoje tô inspirado.")
 private val GRUMPY_IDLE = listOf("Hmpf.", "Tô de olho.", "Lembro de cada cutucada.", "Nem vem.")
-private val NEUTRAL_IDLE = listOf("Alguém viu meu parafuso?", "Beep. Boop. Brincadeira.", "Será que robô sonha?", "Tédio é um bug?", "Quanto tempo tá isso?")
+private val NEUTRAL_IDLE = listOf("Alguém viu meu parafuso?", "Beep. Boop. Brincadeira.", "Será que robô sonha?", "Glitch na área.", "Tédio é um bug?", "Quanto tempo tá isso?")
 
 fun idleLine(hour: Int, bond: Float, random: Random): String {
     val byHour = when (hour) {
@@ -160,5 +129,12 @@ fun idleLine(hour: Int, bond: Float, random: Random): String {
     return if (byHour != null && random.nextInt(4) == 0) byHour else pool.random(random)
 }
 
-/** Fala sozinho a cada 2 a 5 minutos: de vez em quando, sem encher. */
-fun nextIdleGapMs(random: Random): Long = random.nextLong(120_000, 300_000)
+/**
+ * Fala sozinho a cada 2 a 5 minutos: de vez em quando, sem encher.
+ * [chatty] (jeito de ser) encurta ou estica o intervalo: 1 fala duas vezes mais, 0 quatro vezes menos.
+ */
+fun nextIdleGapMs(random: Random, chatty: Float = .5f): Long {
+    val base = random.nextLong(120_000, 300_000)
+    val k = traitScale(chatty).coerceAtLeast(.25f)
+    return if (k == 1f) base else (base / k).toLong()
+}
