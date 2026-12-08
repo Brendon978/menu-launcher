@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Só bloqueia a tela: sem tipos de evento, sem conteúdo de janela, sem flags. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/lock_service_desc"
+    android:summary="@string/lock_service_desc"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:notificationTimeout="0" />

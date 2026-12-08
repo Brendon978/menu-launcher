@@ -21,7 +21,10 @@ import java.net.URL
 data class VisitAccount(val code: String, val secret: String, val name: String)
 
 /** O que vai para o servidor: nada além disso sai do telefone. */
-data class VisitProfile(val name: String, val color: String, val accessory: String, val buddy: String)
+data class VisitProfile(val name: String, val color: String, val accessory: String, val buddy: String, val look: String = "")
+
+/** Visual que vai no perfil: o clássico vai vazio (servidor e amigos antigos nem percebem). */
+fun visitLookField(look: GlitchLook): String = if (look == GlitchLook()) "" else GlitchLookCodec.encode(look)
 
 /** Amigo adicionado. [visitor] só vem quando os dois se adicionaram. */
 data class VisitFriend(val code: String, val visitor: Visitor?)
@@ -46,6 +49,8 @@ fun parseVisitor(o: JSONObject): Visitor? {
         color,
         Accessory.entries.firstOrNull { it.name == o.optString("accessory") && it.choosable } ?: Accessory.NONE,
         Buddy.entries.firstOrNull { it.name == o.optString("buddy") } ?: Buddy.NONE,
+        // visitante de versão antiga não manda visual: vem o clássico
+        GlitchLookCodec.decode(o.optString("look")),
     )
 }
 
@@ -135,6 +140,7 @@ object GlitchVisits {
 
     private fun VisitProfile.json() = JSONObject()
         .put("name", name).put("color", color).put("accessory", accessory).put("buddy", buddy)
+        .apply { if (look.isNotEmpty()) put("look", look) }
 
     suspend fun create(profile: VisitProfile): VisitAccount {
         val o = JSONObject(call("POST", "/glitches", null, profile.json()))
@@ -154,11 +160,14 @@ object GlitchVisits {
      * Roda com a tela inicial à vista: acerta o perfil se ele mudou e busca visitas a cada 10 minutos.
      * Falha de rede só espera a próxima volta.
      */
-    suspend fun check(context: Context, color: Color, accessory: Accessory, buddy: Buddy, now: Long, force: Boolean = false): List<Visitor> {
+    suspend fun check(
+        context: Context, color: Color, accessory: Accessory, buddy: Buddy, now: Long, force: Boolean = false,
+        look: GlitchLook = GlitchLook(), name: String = GLITCH_DEFAULT_NAME,
+    ): List<Visitor> {
         val store = VisitStore(context)
         val account = store.account.first() ?: return emptyList()
         return runCatching {
-            val profile = VisitProfile(account.name, colorHex(color), accessory.name, buddy.name)
+            val profile = VisitProfile(visitName(name, account.name), colorHex(color), accessory.name, buddy.name, visitLookField(look))
             if (store.synced() != profile.toString()) {
                 update(account, profile)
                 store.markSynced(profile)

@@ -57,4 +57,87 @@ class BackupTest {
         val s = LauncherSettings(usage = mapOf(a to 3.5f, b to .25f))
         assertEquals(s.usage, Backup.decode(Backup.encode(s))!!.usage)
     }
+
+    @Test fun layoutERelogioVaoNoBackup() {
+        val s = LauncherSettings(mode = HomeMode.CONSOLE, clockStyle = ClockStyle.DISPLAY, panelSide = PanelSide.RIGHT, panelOpacity = .62f)
+        assertEquals(s, Backup.decode(Backup.encode(s)))
+        val painel = LauncherSettings(mode = HomeMode.PANEL)
+        assertEquals(painel, Backup.decode(Backup.encode(painel)))
+    }
+
+    @Test fun backupSemAsChavesNovasCaiNosPadroes() {
+        val s = Backup.decode("menu-launcher-backup=1\nmode=MINIMAL")!!
+        assertEquals(HomeMode.MINIMAL, s.mode)
+        assertNull(s.clockStyle)
+        assertEquals(PanelSide.LEFT, s.panelSide)
+        assertEquals(.75f, s.panelOpacity, 0f)
+    }
+
+    @Test fun opacidadeForaDaFaixaNoBackupFicaNaFaixa() {
+        assertEquals(.4f, Backup.decode("menu-launcher-backup=1\npanelOpacity=0.01")!!.panelOpacity, 0f)
+    }
+
+    @Test fun focoVaiNoBackup() {
+        val s = LauncherSettings(focusMinutes = 50, focusAllowed = setOf(a, b))
+        assertEquals(s, Backup.decode(Backup.encode(s)))
+    }
+
+    @Test fun focoAntigoOuEstranhoCaiNoPadrao() {
+        val s = Backup.decode("menu-launcher-backup=1\nfocusMinutes=7")!!
+        assertEquals(25, s.focusMinutes)
+        assertEquals(emptySet<AppKey>(), s.focusAllowed)
+    }
+
+    @Test fun iconesEFontesVaoNoBackup() {
+        val s = LauncherSettings(iconStyle = IconStyle.TILE, clockFont = LauncherFont.PRESS_START, appFont = LauncherFont.COMFORTAA)
+        assertEquals(s, Backup.decode(Backup.encode(s)))
+    }
+
+    @Test fun backupSemIconesEFontesCaiNoPadrao() {
+        val s = Backup.decode("menu-launcher-backup=1\nmode=GRID")!!
+        assertEquals(IconStyle.OUTLINE, s.iconStyle)
+        assertNull(s.clockFont)
+        assertNull(s.appFont)
+    }
+
+    @Test fun backupComIconesEFontesEstranhosCaiNoPadrao() {
+        val s = Backup.decode("menu-launcher-backup=1\niconStyle=3D\nclockFont=WINGDINGS\nappFont=")!!
+        assertEquals(IconStyle.OUTLINE, s.iconStyle)
+        assertNull(s.clockFont)
+        assertNull(s.appFont)
+    }
+
+    @Test fun posicaoDoRelogioVaiNoBackup() {
+        val s = LauncherSettings(clockAlignH = ClockAlignH.END, clockAlignV = ClockAlignV.CENTER)
+        assertEquals(s, Backup.decode(Backup.encode(s)))
+        val semChave = Backup.decode("menu-launcher-backup=1\nmode=MINIMAL")!!
+        assertNull(semChave.clockAlignH)
+        assertNull(semChave.clockAlignV)
+        val estranho = Backup.decode("menu-launcher-backup=1\nclockAlignH=MEIO\nclockAlignV=")!!
+        assertNull(estranho.clockAlignH)
+        assertNull(estranho.clockAlignV)
+    }
+
+    @Test fun barraDeLetrasVaiNoBackup() {
+        val s = LauncherSettings(alphabetAutoHide = false)
+        assertEquals(s, Backup.decode(Backup.encode(s)))
+        assertEquals(true, Backup.decode("menu-launcher-backup=1")!!.alphabetAutoHide)
+        assertEquals(true, Backup.decode("menu-launcher-backup=1\nalphabetAutoHide=talvez")!!.alphabetAutoHide)
+    }
+
+    @Test fun estudioDoGlitchVaiNoBackup() {
+        val s = LauncherSettings(
+            glitchName = "Bit",
+            glitchLook = com.brendon978.menulauncher.pet.GlitchLook(
+                com.brendon978.menulauncher.pet.BodyShape.TALL, 1.1f, com.brendon978.menulauncher.pet.EyeStyle.SLEEPY,
+                com.brendon978.menulauncher.pet.AntennaStyle.NONE, detail = 0xFFFFD166.toInt(),
+            ),
+            glitchTraits = com.brendon978.menulauncher.pet.GlitchTraits(chatty = .1f, naughty = .9f, energy = .3f),
+        )
+        assertEquals(s, Backup.decode(Backup.encode(s)))
+        val old = Backup.decode("menu-launcher-backup=1")!!
+        assertEquals("Glitch", old.glitchName)
+        assertEquals(com.brendon978.menulauncher.pet.GlitchLook(), old.glitchLook)
+        assertEquals(com.brendon978.menulauncher.pet.GlitchTraits(), old.glitchTraits)
+    }
 }

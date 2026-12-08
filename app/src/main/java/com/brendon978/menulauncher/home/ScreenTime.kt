@@ -60,7 +60,10 @@ fun hasUsageAccess(context: Context): Boolean {
 }
 
 /** O texto de hoje, sem contar o próprio launcher. Bloqueia: chamar fora da thread principal. */
-fun queryScreenTime(context: Context, now: Long): String {
+fun queryScreenTime(context: Context, now: Long): String = formatScreenTime(queryScreenMillis(context, now))
+
+/** Tempo de tela de hoje em ms, sem contar o próprio launcher. Bloqueia: chamar fora da thread principal. */
+fun queryScreenMillis(context: Context, now: Long): Long {
     val start = Calendar.getInstance().apply {
         timeInMillis = now
         set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
@@ -77,5 +80,44 @@ fun queryScreenTime(context: Context, now: Long): String {
             e.eventType == UsageEvents.Event.ACTIVITY_PAUSED -> found += ScreenEvent(e.timeStamp, ScreenEventKind.PAUSED, activity)
         }
     }
-    return formatScreenTime(screenMillis(found, start, now))
+    return screenMillis(found, start, now)
 }
+
+/** Limites de tempo de tela (em horas) que o Glitch comenta, uma vez cada por dia. */
+val SCREEN_TIME_LIMITS_H = listOf(2, 4, 6)
+
+/** O maior limite já passado e ainda não comentado hoje; pulando vários de uma vez, comenta só o maior. */
+fun screenTimeLimitToComment(minutes: Long, commented: Set<Int>): Int? =
+    SCREEN_TIME_LIMITS_H.lastOrNull { minutes >= it * 60L }?.takeIf { it !in commented }
+
+/** Limites já comentados no [day] (aaaammdd). */
+data class ScreenNag(val day: Int = 0, val commented: Set<Int> = emptySet()) {
+    fun forDay(d: Int): ScreenNag = if (d == day) this else ScreenNag(d)
+
+    /** Comentar um limite vale pelos menores também (não volta para falar das 2h depois das 4h). */
+    fun mark(limit: Int): ScreenNag = copy(commented = commented + SCREEN_TIME_LIMITS_H.filter { it <= limit })
+}
+
+private val SCREEN_TIME_LINES = mapOf(
+    2 to listOf(
+        "Duas horas de tela hoje. Bora piscar um pouco?",
+        "2h de tela! Meus olhos de LED já estão cansados por você.",
+        "Duas horinhas... ainda dá tempo de ver o céu.",
+        "2h de tela. Um copo d'água agora cai bem.",
+    ),
+    4 to listOf(
+        "Quatro horas de tela! O sofá já tem o seu formato.",
+        "4h de tela. Até eu preciso de recarga depois disso.",
+        "Quatro horas... o mundo lá fora mandou um oi.",
+        "4h! Que tal esticar as pernas? Eu estico as antenas.",
+    ),
+    6 to listOf(
+        "Seis horas de tela! Você virou um de nós, robôs.",
+        "6h de tela. Oficialmente mais tempo que eu ligado.",
+        "Seis horas... vou chamar isso de maratona.",
+        "6h! Pausa, por favor. Eu cuido do celular.",
+    ),
+)
+
+fun screenTimeLine(limit: Int, random: kotlin.random.Random): String =
+    (SCREEN_TIME_LINES[limit] ?: SCREEN_TIME_LINES.getValue(2)).random(random)

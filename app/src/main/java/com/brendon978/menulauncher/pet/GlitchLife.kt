@@ -55,8 +55,12 @@ fun returnComment(pkg: String, label: String, awayMs: Long, random: Random): Str
     return COMMENT_APPS.firstOrNull { pkg.contains(it.first, ignoreCase = true) }?.second?.random(random)
 }
 
-/** Sem encher: no máximo um a cada 10 min, e só em parte das vezes. */
-fun commentNow(lastAt: Long, now: Long, random: Random): Boolean = now - lastAt >= 10 * 60_000L && random.nextFloat() < .4f
+/**
+ * Sem encher: no máximo um a cada 10 min, e só em parte das vezes.
+ * [chatty] é o jeito de ser: 0 nunca comenta, 0,5 o de sempre (40%), 1 quase sempre.
+ */
+fun commentNow(lastAt: Long, now: Long, random: Random, chatty: Float = .5f): Boolean =
+    now - lastAt >= 10 * 60_000L && random.nextFloat() < (.4f * traitScale(chatty)).coerceAtMost(.95f)
 
 // ---- datas especiais ----
 
@@ -205,9 +209,12 @@ fun photoPose(kind: PhotoPose, facingLeft: Boolean, t: Float): RobotPose = when 
 
 // ---- bateria ----
 
-/** Intervalo entre quadros do relógio do Glitch: quadro a quadro só quando você está mexendo com ele. */
+/**
+ * Intervalo entre quadros do relógio do Glitch. Com você mexendo nele, anda na taxa da tela; acordado e
+ * parado, a 60 quadros por segundo (liso e gasta menos bateria que 120); dormindo, respira devagar.
+ */
 fun clockGapMs(interactive: Boolean, sleeping: Boolean): Long = when {
     interactive -> 0L
     sleeping -> 100L
-    else -> 33L
+    else -> 16L
 }

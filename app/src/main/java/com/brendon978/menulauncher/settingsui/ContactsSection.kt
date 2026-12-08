@@ -27,7 +27,8 @@ import kotlinx.coroutines.withContext
 
 /** Atalhos de contatos: o seletor do sistema entrega só o contato escolhido, sem pedir acesso aos contatos. */
 @Composable
-fun ContactsSection(settings: LauncherSettings, onChange: ((LauncherSettings) -> LauncherSettings) -> Unit) {
+fun ContactsSection(settings: LauncherSettings, accent: Color, onChange: ((LauncherSettings) -> LauncherSettings) -> Unit) {
+    val tint = SettingsPage.HOME.tint
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickContact()) { uri ->
@@ -37,28 +38,17 @@ fun ContactsSection(settings: LauncherSettings, onChange: ((LauncherSettings) ->
             onChange { it.copy(contactShortcuts = ContactOps.add(it.contactShortcuts, ContactShortcut(uri.toString(), name.orEmpty()))) }
         }
     }
-    ToggleRow("Atalhos de contatos", "Até $MAX_CONTACTS contatos como iniciais na tela inicial; tocar abre o contato.", settings.showContacts) { v ->
-        onChange { it.copy(showContacts = v) }
-    }
+    SwitchItem("contacts", Pic.PEOPLE, tint, accent, settings.showContacts) { v -> onChange { it.copy(showContacts = v) } }
     if (!settings.showContacts) return
     settings.contactShortcuts.forEach { contact ->
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(48.dp)) {
-            Text(contact.name.ifBlank { "Sem nome" }, color = Color.White, modifier = Modifier.weight(1f))
-            Text(
-                "✕",
-                color = Color.White.copy(alpha = .9f),
-                modifier = Modifier
-                    .clickable { onChange { s -> s.copy(contactShortcuts = s.contactShortcuts.filter { it.uri != contact.uri }) } }
-                    .padding(14.dp),
-            )
+        RowDivider()
+        SettingRow(Pic.PERSON, tint, contact.name.ifBlank { "Sem nome" }, null) {
+            SmallButton("✕", enabled = true) { onChange { s -> s.copy(contactShortcuts = s.contactShortcuts.filter { it.uri != contact.uri }) } }
         }
     }
     if (settings.contactShortcuts.size < MAX_CONTACTS) {
-        Text(
-            "Adicionar contato",
-            color = Color.White,
-            modifier = Modifier.fillMaxWidth().clickable { pick.launch(null) }.padding(vertical = 12.dp),
-        )
+        RowDivider()
+        SettingRow(Pic.PERSON, tint, "Adicionar contato", "O seletor do sistema entrega só o contato escolhido.", onClick = { pick.launch(null) }) { Chevron() }
     }
 }
 

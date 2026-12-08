@@ -41,4 +41,23 @@ class GlitchFriendsTest {
     @Test fun erroDesconhecidoViraSemConexao() {
         assertEquals("Sem conexão com o servidor. Tente de novo.", visitFailureText("qualquer"))
     }
+
+    @Test fun visitanteAntigoSemVisualEhClassico() {
+        val v = parseVisitor(JSONObject("""{"name":"Bit","color":"#7FB7A4","accessory":"CAP","buddy":"CAT"}"""))!!
+        assertEquals(GlitchLook(), v.look)
+    }
+
+    @Test fun visitanteComVisualNovo() {
+        val look = GlitchLook(BodyShape.ROUND, 1.2f, EyeStyle.LED, AntennaStyle.DOUBLE, outline = 0xFFFF5C8A.toInt())
+        val v = parseVisitor(JSONObject().put("name", "Bit").put("color", "#7FB7A4").put("accessory", "CAPE").put("buddy", "NONE").put("look", GlitchLookCodec.encode(look)))!!
+        assertEquals(look, v.look)
+        assertEquals(Accessory.CAPE, v.accessory)
+    }
+
+    @Test fun perfilLevaOVisualSoQuandoMudou() {
+        assertEquals("", visitLookField(GlitchLook()))
+        assertEquals("", VisitProfile("Bit", "#7FB7A4", "CAP", "CAT").look)
+        val mini = visitLookField(GlitchLook(body = BodyShape.MINI))
+        assertEquals(BodyShape.MINI, GlitchLookCodec.decode(mini).body)
+    }
 }

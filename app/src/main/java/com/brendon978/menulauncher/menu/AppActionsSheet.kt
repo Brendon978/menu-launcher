@@ -14,11 +14,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import com.brendon978.menulauncher.ui.ActionRow
+import com.brendon978.menulauncher.ui.Glyph
+import com.brendon978.menulauncher.ui.SheetGroup
+import com.brendon978.menulauncher.ui.SheetHandle
+import com.brendon978.menulauncher.ui.SheetHeader
+import com.brendon978.menulauncher.ui.Shapes
+import com.brendon978.menulauncher.ui.Space
+import com.brendon978.menulauncher.ui.Surfaces
 
-/** Toque longo num app: opções, numa folha que sobe de baixo (zona do polegar). */
+/** Toque longo num app: opções em dois grupos, numa folha que sobe de baixo (zona do polegar). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppActionsSheet(
@@ -36,34 +47,34 @@ fun AppActionsSheet(
     folderName: String? = null,
     onFolder: (() -> Unit)? = null,
     onLeaveFolder: (() -> Unit)? = null,
+    /** O ícone do app no cabeçalho. */
+    icon: (@Composable () -> Unit)? = null,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF18181B),
+        containerColor = Surfaces.card,
+        shape = Shapes.sheet,
+        dragHandle = { SheetHandle() },
     ) {
-        Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
-            Text(label, color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-            Action(if (isFavorite) "Remover dos favoritos" else "Favoritar") { onToggleFavorite(); onDismiss() }
-            Action("Trocar ícone") { onChangeIcon(); onDismiss() }
-            onRename?.let { r -> Action("Renomear") { r(); onDismiss() } }
-            onToggleHidden?.let { h -> Action(if (isHidden) "Mostrar na tela inicial" else "Esconder") { h(); onDismiss() } }
-            if (folderName != null) onLeaveFolder?.let { l -> Action("Tirar da pasta \"$folderName\"") { l(); onDismiss() } }
-            else onFolder?.let { f -> Action("Colocar em pasta") { f(); onDismiss() } }
-            Action("Informações do app") { onAppInfo(); onDismiss() }
-            if (canUninstall) Action("Desinstalar") { onUninstall(); onDismiss() }
+        Column(Modifier.navigationBarsPadding().padding(bottom = Space.l)) {
+            SheetHeader(label, subtitle = folderName?.let { "Na pasta $it" } ?: if (isFavorite) "Nos favoritos" else null, leading = icon)
+            Spacer(Modifier.height(Space.m))
+            SheetGroup {
+                ActionRow(if (isFavorite) "Remover dos favoritos" else "Favoritar", if (isFavorite) Glyph.STAR_OFF else Glyph.STAR) { onToggleFavorite(); onDismiss() }
+                ActionRow("Trocar ícone", Glyph.IMAGE) { onChangeIcon(); onDismiss() }
+                onRename?.let { r -> ActionRow("Renomear", Glyph.PENCIL) { r(); onDismiss() } }
+                onToggleHidden?.let { h -> ActionRow(if (isHidden) "Mostrar na tela inicial" else "Esconder", if (isHidden) Glyph.EYE else Glyph.EYE_OFF) { h(); onDismiss() } }
+                if (folderName != null) onLeaveFolder?.let { l -> ActionRow("Tirar da pasta \"$folderName\"", Glyph.FOLDER_OUT) { l(); onDismiss() } }
+                else onFolder?.let { f -> ActionRow("Colocar em pasta", Glyph.FOLDER) { f(); onDismiss() } }
+            }
+            Spacer(Modifier.height(Space.m))
+            SheetGroup {
+                ActionRow("Informações do app", Glyph.INFO) { onAppInfo(); onDismiss() }
+                if (canUninstall) ActionRow("Desinstalar", Glyph.TRASH, danger = true) { onUninstall(); onDismiss() }
+            }
         }
     }
-}
-
-@Composable
-private fun Action(text: String, onClick: () -> Unit) {
-    Text(
-        text,
-        color = Color.White,
-        fontSize = 16.sp,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp),
-    )
 }
 
 /** Caixinha para dar outro nome ao app (em branco volta ao original). */
@@ -78,7 +89,8 @@ fun RenameDialog(original: String, current: String, onSave: (String) -> Unit, on
     androidx.compose.runtime.LaunchedEffect(Unit) { focus.requestFocus() }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF18181B),
+        containerColor = Surfaces.card,
+        shape = Shapes.xl,
         title = { Text("Renomear", color = Color.White) },
         text = {
             androidx.compose.material3.OutlinedTextField(
@@ -106,12 +118,13 @@ fun FolderDialog(existing: List<String>, onPick: (String) -> Unit, onDismiss: ()
     var name by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF18181B),
+        containerColor = Surfaces.card,
+        shape = Shapes.xl,
         title = { Text("Colocar em pasta", color = Color.White) },
         text = {
             Column {
                 existing.forEach { f ->
-                    Text(f, color = Color.White, fontSize = 16.sp, modifier = Modifier.fillMaxWidth().clickable { onPick(f); onDismiss() }.padding(vertical = 10.dp))
+                    Text(f, color = Color.White, fontSize = 16.sp, modifier = Modifier.fillMaxWidth().clip(Shapes.s).clickable { onPick(f); onDismiss() }.padding(vertical = Space.m, horizontal = Space.xs))
                 }
                 androidx.compose.material3.OutlinedTextField(
                     value = name,

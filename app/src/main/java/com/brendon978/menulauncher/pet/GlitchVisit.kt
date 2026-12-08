@@ -8,7 +8,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /** O Glitch de outra pessoa de visita. Hoje vem de teste; com o servidor, vem do amigo. */
-data class Visitor(val name: String, val color: Color, val accessory: Accessory = Accessory.NONE, val buddy: Buddy = Buddy.NONE)
+data class Visitor(val name: String, val color: Color, val accessory: Accessory = Accessory.NONE, val buddy: Buddy = Buddy.NONE, val look: GlitchLook = GlitchLook())
 
 enum class VisitScene(val ms: Long) {
     ARRIVE(3_000), HIGH_FIVE(3_500), DANCE(6_000), CHASE(6_000), JOKENPO(6_000), BALL(7_000), SHOW_OFF(5_000), ARGUE(5_000), PHOTO(4_000), GOODBYE(3_000),

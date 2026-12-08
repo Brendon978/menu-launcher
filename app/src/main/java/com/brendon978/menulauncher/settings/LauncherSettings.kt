@@ -3,7 +3,14 @@ package com.brendon978.menulauncher.settings
 import com.brendon978.menulauncher.apps.AppKey
 import com.brendon978.menulauncher.wallpaper.WallpaperInterval
 
-enum class HomeMode { ONE_HAND, GRID }
+/** Layouts da tela inicial; o nome é o que vai gravado. */
+enum class HomeMode(val label: String) {
+    ONE_HAND("Uma mão"),
+    GRID("Grade"),
+    PANEL("Painel"),
+    MINIMAL("Minimal"),
+    CONSOLE("Console"),
+}
 
 data class LauncherSettings(
     val mode: HomeMode = HomeMode.ONE_HAND,
@@ -85,4 +92,34 @@ data class LauncherSettings(
     val wallpaperLastImage: String = "",
     /** Bichinho que segue o Glitch (enum Buddy). */
     val glitchBuddy: String = "DRONE",
+    /** Estilo do relógio; null = o padrão do layout (ver effectiveClock). */
+    val clockStyle: ClockStyle? = null,
+    /** Borda onde fica a faixa do modo Painel. */
+    val panelSide: PanelSide = PanelSide.LEFT,
+    /** Opacidade do fundo da faixa do modo Painel (0,4 a 0,95). */
+    val panelOpacity: Float = 0.75f,
+    /** Duração do modo foco do Glitch (15, 25 ou 50 minutos). */
+    val focusMinutes: Int = 25,
+    /** Apps que abrem durante o foco, além de Telefone, Mensagens e Câmera. */
+    val focusAllowed: Set<AppKey> = emptySet(),
+    /** Como os ícones dos apps aparecem: só o contorno ou dentro de um bloco. */
+    val iconStyle: IconStyle = IconStyle.OUTLINE,
+    /** Fonte do relógio; null = a fonte própria do estilo escolhido. */
+    val clockFont: LauncherFont? = null,
+    /** Fonte dos nomes dos apps, da busca e dos menus; null = a fonte do sistema. */
+    val appFont: LauncherFont? = null,
+    /** Posição horizontal do relógio; null = a de cada layout (ver effectiveClockAlignH). */
+    val clockAlignH: ClockAlignH? = null,
+    /** Posição vertical do relógio; null = a de cada layout (ver effectiveClockAlignV). */
+    val clockAlignV: ClockAlignV? = null,
+    /** A barra de letras some depois de uns segundos sem toque (fica só uma alça na borda). */
+    val alphabetAutoHide: Boolean = true,
+    /** Atalhos rápidos embaixo do relógio, na ordem (até 6). */
+    val quickActions: List<QuickAction> = QuickActionsOps.DEFAULT,
+    /** Nome do Glitch (falas, menu dele, título dos Ajustes e visitas). */
+    val glitchName: String = com.brendon978.menulauncher.pet.GLITCH_DEFAULT_NAME,
+    /** Visual montado no Estúdio do Glitch; o padrão é o desenho de sempre. */
+    val glitchLook: com.brendon978.menulauncher.pet.GlitchLook = com.brendon978.menulauncher.pet.GlitchLook(),
+    /** Jeito de ser: falante, travesso e energia (0 a 1; 0,5 é o de sempre). */
+    val glitchTraits: com.brendon978.menulauncher.pet.GlitchTraits = com.brendon978.menulauncher.pet.GlitchTraits(),
 )

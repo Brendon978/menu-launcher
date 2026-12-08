@@ -26,7 +26,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.brendon978.menulauncher.pet.GlitchVisits
-import com.brendon978.menulauncher.pet.VISIT_NAME_MAX
+import com.brendon978.menulauncher.pet.GLITCH_DEFAULT_NAME
+import com.brendon978.menulauncher.pet.GlitchLook
+import com.brendon978.menulauncher.pet.visitLookField
+import com.brendon978.menulauncher.pet.visitName
 import com.brendon978.menulauncher.pet.VisitFailure
 import com.brendon978.menulauncher.pet.VisitFriend
 import com.brendon978.menulauncher.pet.VisitProfile
@@ -37,7 +40,7 @@ import kotlinx.coroutines.launch
 
 /** Código de amigo, lista de amigos e o botão de mandar o Glitch. Nada sai do telefone antes de ativar. */
 @Composable
-fun VisitsSection(color: Color, accessory: String, buddy: String) {
+fun VisitsSection(color: Color, accessory: String, buddy: String, look: GlitchLook = GlitchLook(), glitchName: String = GLITCH_DEFAULT_NAME) {
     val context = LocalContext.current
     val store = remember { VisitStore(context) }
     val scope = rememberCoroutineScope()
@@ -61,13 +64,13 @@ fun VisitsSection(color: Color, accessory: String, buddy: String) {
     val me = account
     if (me == null) {
         Text(
-            "Seu Glitch visita o de um amigo. Só o nome, a cor, o acessório e o bichinho vão para o servidor.",
+            "Seu Glitch visita o de um amigo. Só o nome, a cor, o visual, o acessório e o bichinho vão para o servidor.",
             color = Color.White.copy(alpha = .6f),
             fontSize = 13.sp,
         )
         ActionText(if (busy) "Ativando…" else "Ativar visitas") {
             run {
-                val profile = VisitProfile("Glitch", colorHex(color), accessory, buddy)
+                val profile = VisitProfile(glitchName, colorHex(color), accessory, buddy, visitLookField(look))
                 store.save(GlitchVisits.create(profile), profile)
             }
         }
@@ -86,17 +89,11 @@ fun VisitsSection(color: Color, accessory: String, buddy: String) {
         }
         ActionText("Copiar") { clipboard.setText(AnnotatedString(me.code)); message = "Código copiado." }
     }
-    var nameText by remember(me.code) { mutableStateOf(me.name) }
-    OutlinedTextField(
-        value = nameText,
-        onValueChange = { v ->
-            val cut = v.take(VISIT_NAME_MAX)
-            nameText = cut
-            if (cut.isNotBlank()) scope.launch { store.setName(cut.trim()) }
-        },
-        singleLine = true,
-        label = { Text("Nome do seu Glitch nas visitas") },
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+    Text(
+        "Nos amigos ele aparece como ${visitName(glitchName, me.name)}, com o visual do Estúdio do Glitch (o nome também se troca lá).",
+        color = Color.White.copy(alpha = .6f),
+        fontSize = 13.sp,
+        modifier = Modifier.padding(top = 8.dp),
     )
     OutlinedTextField(
         value = codeText,

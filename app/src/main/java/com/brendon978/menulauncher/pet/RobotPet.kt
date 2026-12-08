@@ -33,6 +33,7 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -43,7 +44,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -63,6 +63,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.layout.layout
 import com.brendon978.menulauncher.music.MediaListener
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import kotlin.math.abs
@@ -72,6 +73,8 @@ import kotlin.random.Random
 
 /** Altura do robozinho na tela. */
 val ROBOT_HEIGHT = 84.dp
+/** Passo da grade de andar: grossa o bastante para a busca de caminho ser instantânea. */
+private val NAV_CELL = 24.dp
 private val TOUCH_PAD = 14.dp
 /** Segurar parado este tempo pega no colo; antes disso, mexer o dedo é carinho. */
 private const val PICKUP_HOLD_MS = 650L
@@ -87,6 +90,8 @@ fun RobotPet(
     color: Color,
     musicPlaying: Boolean,
     homeOnTop: Boolean = true,
+    /** Fim do modo foco em epoch ms (0 = sem foco). */
+    focusEndsAt: Long = 0L,
     comments: Boolean = true,
     mischief: Boolean = true,
     birthday: String = "",
@@ -97,9 +102,17 @@ fun RobotPet(
     area: Area,
     obstacles: List<Area>,
     accessory: Accessory = Accessory.NONE,
+    /** Visual do Estúdio (corpo, rosto, antena, cores e tamanho). */
+    look: GlitchLook = GlitchLook(),
+    /** Jeito de ser do Estúdio; o padrão é o comportamento de sempre. */
+    traits: GlitchTraits = GlitchTraits(),
+    /** Como ele se chama nas falas e no menu dele. */
+    name: String = GLITCH_DEFAULT_NAME,
 ) {
     val density = LocalDensity.current
-    val heightPx = with(density) { ROBOT_HEIGHT.toPx() }
+    // o tamanho do Estúdio muda tudo o que depende da altura dele (passo, colisão, toque)
+    val robotHeight = ROBOT_HEIGHT * clampLookScale(look.scale)
+    val heightPx = with(density) { robotHeight.toPx() }
     val widthPx = heightPx * ROBOT_ASPECT
     val ballPx = with(density) { 22.dp.toPx() }
 
@@ -118,7 +131,9 @@ fun RobotPet(
     }
 
     // ---- relógio de animação (só corre com a tela inicial visível) ----
-    // Cada volta redesenha o Glitch inteiro: quadro a quadro só quando você mexe com ele (ver clockGapMs).
+    // [t] e [now] mudam a cada quadro: só podem ser lidos no desenho (Canvas, graphicsLayer), no layout
+    // (offset { }, layout { }), dentro de efeitos ou por derivedStateOf. Lidos direto aqui no corpo, a função
+    // inteira recomporia a cada quadro; assim cada quadro só redesenha o que se mexe.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var t by remember { mutableFloatStateOf(0f) }
     var clockGap by remember { mutableLongStateOf(33L) }
@@ -147,6 +162,8 @@ fun RobotPet(
     var debugSpecial by remember { mutableStateOf<SpecialDay?>(null) }
     val mischiefNow by rememberUpdatedState(mischief)
     val commentsNow by rememberUpdatedState(comments)
+    val traitsNow by rememberUpdatedState(traits)
+    val nameNow by rememberUpdatedState(name)
     var game by remember { mutableStateOf<GameKind?>(null) }
     val weather = GlitchWeather.current.value
     val talking = GlitchTalk.state.value
@@ -214,12 +231,15 @@ fun RobotPet(
     var duelEarly by remember { mutableStateOf(false) }
     val currentNamed by rememberUpdatedState(named)
     var debugNight by remember { mutableStateOf(false) } // só para testar de dia
-    val special = remember(now / 60_000, debugSpecial, birthday) {
+    val minute by remember { derivedStateOf { now / 60_000 } }
+    val special = remember(minute, debugSpecial, birthday) {
         debugSpecial ?: Calendar.getInstance().let { specialDay(it.get(Calendar.DAY_OF_MONTH), it.get(Calendar.MONTH) + 1, birthday) }
     }
-    val hour = remember(now / 60_000, debugNight) { if (debugNight) SLEEP_FROM_HOUR else Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
+    val hour = remember(minute, debugNight) { if (debugNight) SLEEP_FROM_HOUR else Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
     // não perturbe: dorme junto (como se fosse noite)
-    val phoneMood = if (dnd) Mood.SLEEPING else baseMood(hour, battery.level, battery.charging, musicPlaying, happyUntil, now)
+    val phoneMood by remember(dnd, hour, battery, musicPlaying) {
+        derivedStateOf { if (dnd) Mood.SLEEPING else baseMood(hour, battery.level, battery.charging, musicPlaying, happyUntil, now) }
+    }
 
     // ---- cérebro do Glitch: vontades, vínculo e o que ele decidiu fazer ----
     val context = LocalContext.current
@@ -302,17 +322,24 @@ fun RobotPet(
         while (true) {
             delay(1_000)
             if (!resumed) { snapshotFlow { resumed }.first { it }; continue }
-            drives = tick(drives, 1f, TickCtx(napping = activity == Activity.NAP || nightNow, night = nightNow, batteryLow = tiredNow, music = musicNow))
+            drives = tick(drives, 1f, TickCtx(napping = activity == Activity.NAP || nightNow, night = nightNow, batteryLow = tiredNow, music = musicNow), traitsNow.energy)
             if (chargingNow) drives = drives.copy(energy = drives.energy + 1f / 300f).clamped()
             if (++n % 30 == 0) save()
         }
     }
+    // modo foco: de guarda, parado no lugar, com o contador do lado
+    val guarding by remember(focusEndsAt) { derivedStateOf { focusEndsAt > now } }
+    val guardingNow by rememberUpdatedState(guarding)
+    var focusSulkUntil by remember { mutableLongStateOf(0L) }
+    val focusSulking by remember { derivedStateOf { now < focusSulkUntil } }
     // decide o que fazer de tempos em tempos
     LaunchedEffect(loaded) {
         if (!loaded) return@LaunchedEffect
         while (true) {
             if (!resumed) snapshotFlow { resumed }.first { it }
-            if (activity != Activity.PERCH && activity != Activity.EAT && activity != Activity.SHOW) activity = nextActivity(activity, drives, bond, musicNow, brainRandom).let { a ->
+            // de guarda ele não inventa show, poleiro nem travessura
+            if (guardingNow) { activity = Activity.WANDER; delay(5_000); continue }
+            if (activity != Activity.PERCH && activity != Activity.EAT && activity != Activity.SHOW) activity = nextActivity(activity, drives, bond, musicNow, brainRandom, traitsNow.naughty).let { a ->
                 when {
                     a != Activity.WANDER || game != null -> a
                     GlitchSignals.badgeSpots.isNotEmpty() && belly < 1f && brainRandom.nextInt(3) == 0 -> Activity.EAT
@@ -321,7 +348,7 @@ fun RobotPet(
                     else -> a
                 }
             }
-            delay(brainRandom.nextLong(7_000, 13_000))
+            delay(decisionGapMs(brainRandom, traitsNow.energy))
         }
     }
     // novidades: notificação nova e música começando deixam ele curioso (e a música faz ele repensar)
@@ -334,7 +361,7 @@ fun RobotPet(
     LaunchedEffect(musicPlaying, loaded) {
         if (!musicPlaying || !loaded) return@LaunchedEffect
         drives = onEvent(drives, GlitchEvent.MUSIC_START)
-        activity = decide(drives, bond, true, brainRandom)
+        activity = decide(drives, bond, true, brainRandom, traitsNow.naughty)
         if (activity == Activity.SULK) say(REFUSE_DANCE_LINES.random(brainRandom))
     }
 
@@ -353,9 +380,9 @@ fun RobotPet(
     var reaction by remember { mutableStateOf<Reaction?>(null) }
     var reactionUntil by remember { mutableLongStateOf(0L) }
     var fleeSignal by remember { mutableIntStateOf(0) }
-    val reacting = reaction != null && now < reactionUntil
-    val calming = annoyance.levelReaction(now)
-    val menacing = (reacting && reaction == Reaction.MENACE) || calming == Reaction.MENACE
+    val reacting by remember { derivedStateOf { reaction != null && now < reactionUntil } }
+    val calming by remember { derivedStateOf { annoyance.levelReaction(now) } }
+    val menacing by remember { derivedStateOf { (reacting && reaction == Reaction.MENACE) || calming == Reaction.MENACE } }
 
     // depois de guardar a mira, sai marchando com a arma por um tempo
     var marchUntil by remember { mutableLongStateOf(0L) }
@@ -364,7 +391,7 @@ fun RobotPet(
         marchUntil = marchUntil(wasMenacing, menacing, System.currentTimeMillis(), marchUntil)
         wasMenacing = menacing
     }
-    val marching = !menacing && now < marchUntil
+    val marching by remember { derivedStateOf { !menacing && now < marchUntil } }
 
     val speechRandom = brainRandom
     LaunchedEffect(marching) {
@@ -407,7 +434,7 @@ fun RobotPet(
     var flying by remember { mutableStateOf(false) }
     var flyVx by remember { mutableFloatStateOf(0f) }
     var dizzyUntil by remember { mutableLongStateOf(0L) }
-    val dizzy = now < dizzyUntil
+    val dizzy by remember { derivedStateOf { now < dizzyUntil } }
     var debugHold by remember { mutableStateOf(false) }
     // fogos, protesto e castigo
     var fireworksUntil by remember { mutableLongStateOf(0L) }
@@ -471,28 +498,31 @@ fun RobotPet(
     var walking by remember { mutableStateOf(false) }
     var facingLeft by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
+    // pulo (sair de onde ficou cercado): arco por cima, pose de voo
+    var hopping by remember { mutableStateOf(false) }
+    var hopVx by remember { mutableFloatStateOf(0f) }
     var visible by remember { mutableFloatStateOf(1f) }
     val currentArea by rememberUpdatedState(area)
     val currentObstacles by rememberUpdatedState(obstacles)
     // post-it consome o toque: nunca em cima de algo que se usa
     fun noteFits(x: Float, y: Float, w: Float, h: Float) = currentObstacles.none { it.intersects(Area(x, y, x + w, y + h)) }
     // marchando, ele anda mesmo que estivesse dormindo, cansado ou dançando
-    val protesting = now < protestUntil
-    val punished = punishment?.active(now) == true
-    val celebrating = now < fireworksUntil
+    val protesting by remember { derivedStateOf { now < protestUntil } }
+    val punished by remember { derivedStateOf { punishment?.active(now) == true } }
+    val celebrating by remember { derivedStateOf { now < fireworksUntil } }
     val sad = activity == Activity.SAD && mood == Mood.NORMAL
     val playing = activity == Activity.PLAY && mood == Mood.NORMAL
-    val fainted = now < faintUntil
+    val fainted by remember { derivedStateOf { now < faintUntil } }
     val striking = protesting && protestStage == ProtestStage.STRIKE
     val revolting = protesting && protestStage == ProtestStage.REVOLUTION
-    val working = now < workUntil
+    val working by remember { derivedStateOf { now < workUntil } }
     val hidden = game == GameKind.HIDE && hideSpot != null
-    val flinching = now < flinchUntil
-    val posing = now < poseUntil
-    val eating = now < eatUntil
+    val flinching by remember { derivedStateOf { now < flinchUntil } }
+    val posing by remember { derivedStateOf { now < poseUntil } }
+    val eating by remember { derivedStateOf { now < eatUntil } }
     val dueling = game == GameKind.DUEL || game == GameKind.MEMORY || game == GameKind.FLY
-    val shoved = now < shoveUntil
-    val tickled = now < tickleUntil
+    val shoved by remember { derivedStateOf { now < shoveUntil } }
+    val tickled by remember { derivedStateOf { now < tickleUntil } }
     val asleep = mood == Mood.SLEEPING
     val visiting = visitor != null
     val clockGapNow = clockGapMs(
@@ -500,12 +530,34 @@ fun RobotPet(
         sleeping = mood == Mood.SLEEPING && game == null,
     )
     SideEffect { clockGap = clockGapNow }
-    val stillMood = visiting || shoved || tickled || dueling || eating || tiltShown != Tilt.LEVEL || posing || fainted || striking || menuOpen || game == GameKind.JOKENPO || hidden || working || spinning || flinching || punished || celebrating || debugHold || petting || held || flying || dizzy || menacing || (!marching && game == null && (mood == Mood.SLEEPING || mood == Mood.TIRED || mood == Mood.DANCING || sulking))
+    val stillMood = guarding || focusSulking || visiting || shoved || tickled || dueling || eating || tiltShown != Tilt.LEVEL || posing || fainted || striking || menuOpen || game == GameKind.JOKENPO || hidden || working || spinning || flinching || punished || celebrating || debugHold || petting || held || flying || dizzy || menacing || (!marching && game == null && (mood == Mood.SLEEPING || mood == Mood.TIRED || mood == Mood.DANCING || sulking))
     val random = remember { Random(System.nanoTime()) }
 
-    fun spot(from: Offset?, minDistance: Float): Offset? =
-        freeSpot(random, currentArea, widthPx, heightPx, currentObstacles, from?.let { it.x to it.y }, minDistance)
-            ?.let { Offset(it.first, it.second) }
+    // grade grossa do espaço livre: remontada só quando a tela muda, consultada só ao escolher destino
+    val navCache = remember { NavCache() }
+    val navVisits = remember { IntArray(NAV_SECTORS) }
+    val navCell = with(density) { NAV_CELL.toPx() }
+    fun navGrid(): NavGrid? = navCache.get(currentArea, widthPx, heightPx, currentObstacles, navCell)
+
+    /**
+     * Um lugar livre. Com [from]: um destino alcançável andando, sorteado para explorar a tela toda
+     * (longe, onde andou pouco, às vezes na beirada). Sem [from]: qualquer lugar livre da maior região.
+     */
+    fun spot(from: Offset?, minDistance: Float): Offset? {
+        val g = navGrid()
+            ?: return freeSpot(random, currentArea, widthPx, heightPx, currentObstacles, from?.let { it.x to it.y }, minDistance)
+                ?.let { Offset(it.first, it.second) }
+        val c = if (from != null) {
+            pickDestination(g, g.nearestFree(from.x, from.y), random, navVisits, minDistance)
+        } else {
+            val (labels, sizes) = g.regions()
+            if (sizes.isEmpty()) -1 else {
+                val biggest = sizes.indices.maxBy { sizes[it] }
+                (0 until g.size).filter { labels[it] == biggest }.randomOrNull(random) ?: -1
+            }
+        }
+        return if (c < 0) null else Offset(g.x(c), g.y(c))
+    }
 
     suspend fun glitchTo(target: Offset) {
         // pisca, some, reaparece no outro lugar. Se for cancelado no meio (a tela mudou), ele não pode ficar invisível.
@@ -543,21 +595,84 @@ fun RobotPet(
         val me = if (p.isSpecified) Area(p.x, p.y, p.x + widthPx, p.y + heightPx) else null
         val inside = me != null && me.l >= area.l && me.t >= area.t && me.r <= area.r && me.b <= area.b
         if (me == null || !inside || obstacles.any { it.intersects(me) }) {
-            val target = spot(null, 0f) ?: return@LaunchedEffect
-            if (!placed) { pos.snapTo(target); placed = true } else glitchTo(target)
+            if (!placed || me == null) {
+                val target = spot(null, 0f) ?: return@LaunchedEffect
+                pos.snapTo(target); placed = true
+                return@LaunchedEffect
+            }
+            // andando ele mesmo confere ao chegar; parado (dormindo, sentado), sai para o livre mais perto
+            if (walking || hopping) return@LaunchedEffect
+            val g = navGrid() ?: return@LaunchedEffect
+            val e = escapeFrom(g, p.x, p.y, random) ?: return@LaunchedEffect
+            glitchTo(Offset(g.x(e.cell), g.y(e.cell)))
         }
     }
 
     // lugar livre perto de um ponto (vai até o meio da tela para chamar atenção, ou até algo para explorar)
-    fun spotNear(target: Offset): Offset? =
-        (0 until 20).mapNotNull { spot(pos.value, widthPx) }.minByOrNull { (it + Offset(widthPx / 2, heightPx / 2) - target).getDistance() }
+    fun spotNear(target: Offset): Offset? {
+        val g = navGrid() ?: return null
+        val c = g.nearestReachable(g.nearestFree(pos.value.x, pos.value.y), target.x, target.y)
+        return if (c < 0) null else Offset(g.x(c), g.y(c))
+    }
 
-    suspend fun walkTo(target: Offset) {
-        facingLeft = target.x < pos.value.x
+    /** Pulo em arco até [target] (por cima do que estiver no caminho), com pose de voo. */
+    suspend fun hopTo(target: Offset) {
+        val start = pos.value
+        val dist = (target - start).getDistance()
+        val ms = (420f + dist / with(density) { 900.dp.toPx() } * 1000f).coerceAtMost(1_100f)
+        val lift = heightPx * .6f + dist * .25f
+        hopVx = if (target.x < start.x) -1f else 1f
+        hopping = true
+        try {
+            val t0 = androidx.compose.runtime.withFrameNanos { it }
+            while (true) {
+                val k = androidx.compose.runtime.withFrameNanos { ((it - t0) / 1e6f / ms).coerceIn(0f, 1f) }
+                val arc = 4f * k * (1f - k) * lift
+                pos.snapTo(Offset(start.x + (target.x - start.x) * k, (start.y + (target.y - start.y) * k - arc).coerceAtLeast(currentArea.t - heightPx * .5f)))
+                if (k >= 1f) break
+            }
+        } finally {
+            hopping = false
+        }
+        facingLeft = hopVx < 0f
+    }
+
+    /**
+     * Anda até [target] pelo caminho livre (contorna o que estiver na frente, em curvas). Sem caminho andando,
+     * pula até lá. [speedDp] em dp por segundo. Outra animação tomou a posição no meio: só para, sem derrubar quem chamou.
+     */
+    suspend fun walkTo(target: Offset, speedDp: Float = 38f) {
+        val g = navGrid()
+        val route = g?.let { planRoute(it, pos.value.x to pos.value.y, target.x to target.y) }
+        if (route == null) {
+            if (g != null && (target - pos.value).getDistance() > widthPx * .3f) hopTo(target)
+            return
+        }
+        val speed = with(density) { speedDp.dp.toPx() }
+        val turn = with(density) { 2.dp.toPx() } // só vira com passo de verdade: nada de tremer na esquina ou na borda
         walking = true
-        val speed = with(density) { 38.dp.toPx() }
-        val ms = ((target - pos.value).getDistance() / speed * 1000).roundToInt().coerceAtLeast(1)
-        try { pos.animateTo(target, tween(ms, easing = LinearEasing)) } finally { walking = false }
+        try {
+            for (k in 1 until route.size) {
+                val p = Offset(route[k].first, route[k].second)
+                val dx = p.x - pos.value.x
+                if (abs(dx) > turn) facingLeft = dx < 0f
+                val ms = ((p - pos.value).getDistance() / speed * 1000).roundToInt().coerceAtLeast(1)
+                pos.animateTo(p, tween(ms, easing = LinearEasing))
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw e
+        } finally {
+            walking = false
+        }
+    }
+
+    /** Se está em cima de algo, fora da área ou cercado: sai andando para o livre mais perto, ou pula. */
+    suspend fun unstick(): Boolean {
+        val g = navGrid() ?: return false
+        val e = escapeFrom(g, pos.value.x, pos.value.y, random) ?: return false
+        val target = Offset(g.x(e.cell), g.y(e.cell))
+        if (e.hop) hopTo(target) else walkTo(target)
+        return true
     }
 
     /** Roda um show do começo ao fim; cancelado no meio, ele volta ao normal sem resto na tela. */
@@ -599,7 +714,7 @@ fun RobotPet(
                         delay((ms * .45f).toLong())
                     } else {
                         delay((ms * .28f).toLong())
-                        say(BATTLE_EVIL_LINES.random(brainRandom), 1_500)
+                        say(withName(BATTLE_EVIL_LINES.random(brainRandom), nameNow), 1_500)
                         delay((ms * .12f).toLong())
                         say(BATTLE_ALLY_LINES.random(brainRandom), 1_800)
                         delay((ms * .18f).toLong())
@@ -699,11 +814,19 @@ fun RobotPet(
                         graffiti = Graffiti.entries[run.variant.mod(Graffiti.entries.size)]
                         graffitiShown = 0f
                         val begin = System.currentTimeMillis()
-                        while (System.currentTimeMillis() - begin < run.kind.ms) {
-                            graffitiShown = ((System.currentTimeMillis() - begin).toFloat() / run.kind.ms).coerceIn(0f, 1f)
-                            delay(50)
+                        var done = false
+                        try {
+                            while (System.currentTimeMillis() - begin < run.kind.ms) {
+                                graffitiShown = ((System.currentTimeMillis() - begin).toFloat() / run.kind.ms).coerceIn(0f, 1f)
+                                delay(50)
+                            }
+                            graffitiShown = 1f
+                            done = true
+                        } finally {
+                            // interrompido no meio (saiu da tela, abriu os Ajustes): o desenho pela metade não fica
+                            // na tela como um retângulo solto; só fica o grafite que ele terminou
+                            if (!done) graffiti = null
                         }
-                        graffitiShown = 1f
                     } else delay(run.kind.ms)
                 }
                 else -> {
@@ -746,7 +869,7 @@ fun RobotPet(
         if (!marching && !protesting && activity == Activity.PRANK && game == null) {
             // travessura: vai até um lugar livre e cola um post-it
             // às vezes, em vez de bilhete, entorta o relógio ou empurra um favorito
-            if (mischiefNow && brainRandom.nextBoolean() && GlitchMischief.current.value == null) {
+            if (mischiefNow && brainRandom.nextFloat() < mischiefChance(traitsNow.naughty) && GlitchMischief.current.value == null) {
                 GlitchMischief.current.value = Mischief.entries.random(brainRandom)
                 say(MISCHIEF_LINES.random(brainRandom), 1_400)
                 delay(1_500)
@@ -760,7 +883,7 @@ fun RobotPet(
             val nh = with(density) { 60.dp.toPx() }
             val at = Offset((pos.value.x - nw / 3).coerceIn(a.l, a.r - nw), (pos.value.y - nh * .2f).coerceIn(a.t, a.b - nh))
             if (noteFits(at.x, at.y, nw, nh)) {
-                notes = (notes + PostItNote(++noteSeq, POSTIT_LINES.random(brainRandom), at.x, at.y, brainRandom.nextFloat() * 10f - 5f)).takeLast(4)
+                notes = (notes + PostItNote(++noteSeq, withName(POSTIT_LINES.random(brainRandom), nameNow), at.x, at.y, brainRandom.nextFloat() * 10f - 5f)).takeLast(4)
                 say("Hehe...", 1_200)
             }
             delay(1_500)
@@ -836,7 +959,9 @@ fun RobotPet(
             }
             val choice = options.randomOrNull(brainRandom)
             if (choice != null) {
-                glitchTo(choice.second)
+                // vai andando até lá (pula se não houver caminho); só senta se chegou
+                walkTo(choice.second)
+                if ((pos.value - choice.second).getDistance() > widthPx * .3f) glitchTo(choice.second)
                 perch = choice.first
                 try { delay(brainRandom.nextLong(14_000, 24_000)) } finally { perch = null }
                 spot(null, 0f)?.let { glitchTo(it) }
@@ -954,23 +1079,22 @@ fun RobotPet(
             scanning = true
             try { delay(3_000) } finally { scanning = false }
             drives = drives.copy(curiosity = drives.curiosity - .4f).clamped()
-            activity = decide(drives, bond, musicNow, brainRandom)
+            activity = decide(drives, bond, musicNow, brainRandom, traitsNow.naughty)
             return@LaunchedEffect
         }
+        val stuck = StuckWatch(limitMs = 1_500, minMove = widthPx * .25f)
         while (true) {
-            val target = spot(pos.value, minDistance = widthPx * 1.5f)
-            if (target == null) {
-                // preso onde não dá para sair andando (em cima da lista, depois de comer): glitch para um lugar livre
-                spot(null, 0f)?.let { glitchTo(it) }
-                delay(1_500)
+            // em cima de algo (a lista cresceu, depois de comer) ou cercado num cantinho: sai primeiro
+            if (unstick()) { stuck.reset(); delay(200); continue }
+            val target = spot(pos.value, minDistance = widthPx * 1.5f) ?: spot(pos.value, minDistance = 0f)
+            if (target != null) walkTo(target, if (marching || protesting) 48f else 38f)
+            if (stuck.update(pos.value.x, pos.value.y, System.currentTimeMillis())) {
+                // sem sair do lugar há 1,5 s: pula para qualquer lugar livre da maior região
+                stuck.reset()
+                spot(null, 0f)?.let { hopTo(it) }
                 continue
             }
-            facingLeft = target.x < pos.value.x
-            walking = true
-            val speed = with(density) { (if (marching || protesting) 48.dp else 38.dp).toPx() } // px por segundo
-            val ms = ((target - pos.value).getDistance() / speed * 1000).roundToInt().coerceAtLeast(1)
-            pos.animateTo(target, tween(ms, easing = LinearEasing))
-            walking = false
+            if (target == null) { delay(500); continue }
             delay(if (marching || protesting) random.nextLong(300, 700) else random.nextLong(1_500, 4_000))
             when (random.nextInt(100)) {
                 in 0..11 -> { scanning = true; delay(2_500); scanning = false }
@@ -989,6 +1113,7 @@ fun RobotPet(
 
     LaunchedEffect(drives, bond, activity, mood, menacing, marching, game, workUntil, diary) {
         val doing = when {
+            focusEndsAt > System.currentTimeMillis() -> "De guarda no modo foco"
             game != null -> "Brincando: ${game!!.label}"
             System.currentTimeMillis() < workUntil -> "Trabalhando junto"
             punishment?.active(System.currentTimeMillis()) == true -> "De castigo"
@@ -1047,6 +1172,42 @@ fun RobotPet(
             }.getOrDefault("alguém")
             say(listOf("Chegou coisa do $label!", "Cartinha do $label!", "Ó, $label te chamando.").random(brainRandom), 2_400)
         }
+    }
+
+    // modo foco e tempo de tela: avisos da tela inicial
+    DisposableEffect(Unit) {
+        GlitchFocusLive.petsOnScreen++
+        onDispose { GlitchFocusLive.petsOnScreen-- }
+    }
+    var focusDonePending by remember { mutableStateOf(false) }
+    var focusBrokePending by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        GlitchFocusLive.events.collect { e ->
+            when (e) {
+                is FocusEvent.Say -> say(e.line, e.ms)
+                FocusEvent.Broke -> focusBrokePending = true
+                FocusEvent.Done -> focusDonePending = true
+            }
+        }
+    }
+    // terminou o foco: festa (quando der para ver) e o vínculo sobe um pouco
+    LaunchedEffect(focusDonePending, resumed, loaded, homeOnTop) {
+        if (!focusDonePending || !resumed || !loaded || !homeOnTop) return@LaunchedEffect
+        delay(600)
+        focusDonePending = false
+        bond = GlitchFocus.bondAfterDone(bond)
+        fireworksUntil = System.currentTimeMillis() + 2_400
+        say(FOCUS_DONE_LINES.random(brainRandom), 2_600)
+        save()
+    }
+    // furou o foco: na volta ele fica um pouco emburrado (sem castigo)
+    LaunchedEffect(focusBrokePending, resumed, loaded) {
+        if (!focusBrokePending || !resumed || !loaded) return@LaunchedEffect
+        // o aviso chega antes do app abrir: a pausa cancela esta espera e ela recomeça na volta
+        delay(2_800) // depois do comentário da volta
+        focusBrokePending = false
+        focusSulkUntil = System.currentTimeMillis() + FOCUS_SULK_MS
+        say(FOCUS_BROKE_LINES.random(brainRandom), 2_400)
     }
 
     // uma IA falando pelo Glitch (IRIS, Eloy...): sai num balão maior, com o nome de quem fala
@@ -1156,7 +1317,7 @@ fun RobotPet(
             if (isWorkApp(pkg) && n - at > 2 * 60_000L) {
                 workUntil = n + 20_000
                 say(WORK_LINES.random(brainRandom), 2_600)
-            } else if (commentsNow && commentNow(lastComment, n, brainRandom)) {
+            } else if (commentsNow && commentNow(lastComment, n, brainRandom, traitsNow.chatty)) {
                 val label = runCatching {
                     context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
                 }.getOrDefault("app")
@@ -1170,9 +1331,10 @@ fun RobotPet(
     val colorNow by rememberUpdatedState(color)
     val accessoryNow by rememberUpdatedState(accessory)
     val buddyNow by rememberUpdatedState(buddy)
+    val lookNow by rememberUpdatedState(look)
     LaunchedEffect(homeOnTop) {
         while (homeOnTop) {
-            if (visitsWaiting.isEmpty()) visitsWaiting = GlitchVisits.check(context, colorNow, accessoryNow, buddyNow, System.currentTimeMillis())
+            if (visitsWaiting.isEmpty()) visitsWaiting = GlitchVisits.check(context, colorNow, accessoryNow, buddyNow, System.currentTimeMillis(), look = lookNow, name = nameNow)
             delay(60_000)
         }
     }
@@ -1286,8 +1448,8 @@ fun RobotPet(
     LaunchedEffect(resumed, loaded) {
         if (!resumed || !loaded) return@LaunchedEffect
         while (true) {
-            delay(nextIdleGapMs(brainRandom))
-            if (commentsNow && game == null && show == null && !asleep && now >= speechUntil) say(idleLine(hour, bond, brainRandom), 2_400)
+            delay(nextIdleGapMs(brainRandom, traitsNow.chatty))
+            if (commentsNow && game == null && show == null && !asleep && now >= speechUntil) say(withName(idleLine(hour, bond, brainRandom), nameNow), 2_400)
         }
     }
     // barriga cheia vai descendo sozinha
@@ -1469,7 +1631,7 @@ fun RobotPet(
                 "susto" -> { pendingShow = Show.SCARE; activity = Activity.SHOW }
                 "derruba" -> { towerBlocks = maxOf(towerBlocks, 3); pendingShow = Show.KNOCK; activity = Activity.SHOW }
                 "soneca" -> { pendingShow = Show.NAP_TOGETHER; activity = Activity.SHOW }
-                "visitas" -> brainScope.launch { visitsWaiting = GlitchVisits.check(context, color, accessory, buddy, System.currentTimeMillis(), force = true) }
+                "visitas" -> brainScope.launch { visitsWaiting = GlitchVisits.check(context, color, accessory, buddy, System.currentTimeMillis(), force = true, look = look, name = name) }
                 "visita" -> if (visitor == null) visitor = Visitor("Bit", androidx.compose.ui.graphics.Color(0xFF7FB7A4), Accessory.CAP, Buddy.CAT)
                 "brincar" -> { pendingShow = Show.BUDDY; activity = Activity.SHOW }
                 "clones" -> { debugBattle = true; pendingShow = Show.CLONES; activity = Activity.SHOW }
@@ -1519,145 +1681,162 @@ fun RobotPet(
     if (!placed) return
 
     // ---- rosto e pose ----
-    val jkRevealing = jkGlitch != null && now < jkRevealUntil
-    val showNow = show?.takeIf { it.active(now) && !held && !flying && !menacing }
-    val showK = showNow?.progress(now) ?: 0f
-    val showPoseNow = showNow?.let { showPose(it, showK, facingLeft, t) }
+    // O que muda a cada quadro (pose, rosto, olhar) é calculado só no desenho, por [robotPose].
+    val jkRevealing by remember { derivedStateOf { jkGlitch != null && now < jkRevealUntil } }
+    val showActive by remember { derivedStateOf { show?.active(now) == true } }
+    val showNow = show?.takeIf { showActive && !held && !flying && !menacing }
     val visitNow = visitScene?.takeIf { visitor != null }
-    val visitK = visitNow?.let { ((now - visitAt).toFloat() / it.ms).coerceIn(0f, 1f) } ?: 0f
-    val guestLeft = guestStand.x >= pos.value.x // ele fica à direita olhando para a esquerda, e vice-versa
-    val visitPair = visitNow?.let { visitPoses(it, visitK, t, guestLeft, visitHandsNow) }
-    val face = when {
-        visitPair != null && !held && !flying -> visitPair.first.face
-        shoved -> Face.DIZZY
-        tickled -> Face.GIGGLE
-        game == GameKind.FLY -> Face.GIGGLE
-        showPoseNow != null -> showPoseNow.face
-        talking != null -> Face.SCAN
-        eating -> Face.GIGGLE
-        tiltShown != Tilt.LEVEL -> Face.SURPRISED
-        posing -> photoPose(photoPoseKind, facingLeft, t).face
-        fainted -> Face.DIZZY
-        jkRevealing -> when (jkGlitch) { Hand.ROCK -> Face.ROCK; Hand.PAPER -> Face.PAPER; else -> Face.SCISSORS }
-        flinching || spinning -> Face.SURPRISED
-        working -> Face.SCAN
-        petting -> Face.BLISS
-        celebrating -> Face.HEART
-        held || flying -> Face.SURPRISED
-        punished -> Face.ANGRY
-        protesting -> Face.ANGRY
-        dizzy -> Face.DIZZY
-        menacing -> Face.ANGRY
-        marching -> Face.SERIOUS
-        reacting && reaction == Reaction.GIGGLE -> Face.GIGGLE
-        reacting && reaction == Reaction.ANGRY -> Face.ANGRY
-        reacting -> Face.SERIOUS
-        calming == Reaction.ANGRY || calming == Reaction.FLEE -> Face.ANGRY
-        calming == Reaction.SERIOUS -> Face.SERIOUS
-        mood == Mood.SLEEPING -> Face.SLEEP
-        mood == Mood.TIRED -> Face.TIRED
-        !online && t % 12f < 3f -> Face.CONFUSED
-        sad -> Face.SAD
-        mood == Mood.DANCING -> Face.MUSIC
-        mood == Mood.HAPPY -> Face.HEART
-        scanning -> Face.SCAN
-        else -> Face.NORMAL
+    val holdingLetter by remember { derivedStateOf { now < letterUntil } }
+    fun showKAt(now: Long) = showNow?.progress(now) ?: 0f
+    fun visitKAt(now: Long) = visitNow?.let { ((now - visitAt).toFloat() / it.ms).coerceIn(0f, 1f) } ?: 0f
+    fun visitPairAt(t: Float, now: Long) = visitNow?.let {
+        val guestLeft = guestStand.x >= pos.value.x // ele fica à direita olhando para a esquerda, e vice-versa
+        visitPoses(it, visitKAt(now), t, guestLeft, visitHandsNow)
     }
-    val blinkCycle = t % 4f
-    val blink = if (blinkCycle in 3.75f..3.9f) .1f else 1f
-    val holdingLetter = now < letterUntil
-    // olhos seguem o último toque na tela por uns segundos
-    val touch = GlitchSignals.lastTouch
-    val lookFrom = rootBounds.center
-    val (lookX, lookY) = if (touch != null && now - touch.third < 2_500) {
-        val dx = (touch.first - lookFrom.x) / 300f
-        val dy = (touch.second - lookFrom.y) / 400f
-        (if (facingLeft) -dx else dx).coerceIn(-1f, 1f) to dy.coerceIn(-1f, 1f)
-    } else 0f to 0f
-    val pose = when {
-        visitPair != null && !held && !flying -> visitPair.first
-        shoved -> RobotPose(face, shoveDir < 0f, armL = 70f, armR = -70f, tilt = 82f * shoveDir, lift = -6f, phase = t)
-        tickled -> RobotPose(face, facingLeft, armL = 60f + 30f * sin(t * 26f), armR = -60f - 30f * sin(t * 26f), tilt = 7f * sin(t * 26f), lift = 4f * abs(sin(t * 18f)), phase = t)
-        game == GameKind.FLY -> RobotPose(face, false, armL = 40f, armR = -40f, legL = 18f, legR = 8f, tilt = 8f, phase = t)
-        showPoseNow != null -> showPoseNow
-        tiltShown == Tilt.UPSIDE_DOWN -> RobotPose(face, facingLeft, armL = 150f, armR = -150f, rotation = 180f, phase = t)
-        tiltShown != Tilt.LEVEL -> RobotPose(face, tiltShown == Tilt.LEFT, armL = 70f, armR = -70f, tilt = if (tiltShown == Tilt.LEFT) -12f else 12f, phase = t)
-        posing -> photoPose(photoPoseKind, facingLeft, t)
-        eating -> RobotPose(face, facingLeft, armL = -20f, armR = 20f, lift = 2f * abs(sin(t * 14f)), phase = t)
-        // desmaio dramático: tomba de lado e fica estendido
-        fainted && !held && !flying -> RobotPose(face, facingLeft, armL = 70f, armR = -70f, tilt = 88f, lift = -2f, phase = t)
-        // greve: de costas, braços cruzados, parado com o cartaz
-        striking && !held && !flying -> RobotPose(face, facingLeft, armL = 20f, armR = -20f, back = true, phase = t)
-        spinning -> RobotPose(face, facingLeft, armL = 110f, armR = -110f, rotation = spinDeg, phase = t)
-        flinching -> RobotPose(face, facingLeft, armL = -150f, armR = 150f, lift = -4f, phase = t)
-        jkCounting -> RobotPose(face, facingLeft, armL = 10f, armR = -70f + 25f * sin(t * 22f), phase = t)
-        working -> RobotPose(face, false, armL = 12f + 4f * sin(t * 22f), armR = -12f - 4f * sin(t * 22f + 1f), laptop = true, phase = t)
-        // comemorando: pula com os braços para cima
-        celebrating -> {
-            val air = abs(sin(t * 6f))
-            RobotPose(face, facingLeft, armL = 140f, armR = -140f, lift = 12f * air, phase = t)
+
+    /** Pose do quadro: lida só dentro do desenho, onde [t] e [now] podem mudar sem recompor nada. */
+    fun robotPose(t: Float, now: Long): RobotPose {
+        val showPoseNow = showNow?.let { showPose(it, showKAt(now), facingLeft, t) }
+        val visitPair = visitPairAt(t, now)
+        val face = when {
+            visitPair != null && !held && !flying -> visitPair.first.face
+            shoved -> Face.DIZZY
+            tickled -> Face.GIGGLE
+            game == GameKind.FLY -> Face.GIGGLE
+            showPoseNow != null -> showPoseNow.face
+            talking != null -> Face.SCAN
+            eating -> Face.GIGGLE
+            tiltShown != Tilt.LEVEL -> Face.SURPRISED
+            posing -> photoPose(photoPoseKind, facingLeft, t).face
+            fainted -> Face.DIZZY
+            jkRevealing -> when (jkGlitch) { Hand.ROCK -> Face.ROCK; Hand.PAPER -> Face.PAPER; else -> Face.SCISSORS }
+            flinching || spinning -> Face.SURPRISED
+            working -> Face.SCAN
+            petting -> Face.BLISS
+            celebrating -> Face.HEART
+            held || flying -> Face.SURPRISED
+            punished -> Face.ANGRY
+            protesting -> Face.ANGRY
+            dizzy -> Face.DIZZY
+            menacing -> Face.ANGRY
+            marching -> Face.SERIOUS
+            reacting && reaction == Reaction.GIGGLE -> Face.GIGGLE
+            reacting && reaction == Reaction.ANGRY -> Face.ANGRY
+            reacting -> Face.SERIOUS
+            calming == Reaction.ANGRY || calming == Reaction.FLEE -> Face.ANGRY
+            calming == Reaction.SERIOUS -> Face.SERIOUS
+            focusSulking -> Face.SERIOUS
+            guarding -> Face.GUARD
+            mood == Mood.SLEEPING -> Face.SLEEP
+            mood == Mood.TIRED -> Face.TIRED
+            !online && t % 12f < 3f -> Face.CONFUSED
+            sad -> Face.SAD
+            mood == Mood.DANCING -> Face.MUSIC
+            mood == Mood.HAPPY -> Face.HEART
+            scanning -> Face.SCAN
+            else -> Face.NORMAL
         }
-        // de castigo: de costas, braços cruzados para trás, batendo o pé
-        punished -> RobotPose(face, facingLeft, armL = 20f, armR = -20f, back = true, legL = if (sin(t * 8f) > .6f) -10f else 0f, phase = t)
-        // protesto: marcha com o cartaz para o alto
-        protesting -> {
-            val s2 = sin(t * 9f)
-            RobotPose(face, facingLeft, legL = if (walking) 24f * s2 else 0f, legR = if (walking) -24f * s2 else 0f, armL = 165f, armR = -165f, lift = if (walking) 3f * abs(s2) else 0f, antennaOn = (t * 6).toInt() % 2 == 0, phase = t)
+        val blinkCycle = t % 4f
+        val blink = if (blinkCycle in 3.75f..3.9f) .1f else 1f
+        // olhos seguem o último toque na tela por uns segundos
+        val touch = GlitchSignals.lastTouch
+        val lookFrom = rootBounds.center
+        val (lookX, lookY) = if (touch != null && now - touch.third < 2_500) {
+            val dx = (touch.first - lookFrom.x) / 300f
+            val dy = (touch.second - lookFrom.y) / 400f
+            (if (facingLeft) -dx else dx).coerceIn(-1f, 1f) to dy.coerceIn(-1f, 1f)
+        } else 0f to 0f
+        val pose = when {
+            visitPair != null && !held && !flying -> visitPair.first
+            shoved -> RobotPose(face, shoveDir < 0f, armL = 70f, armR = -70f, tilt = 82f * shoveDir, lift = -6f, phase = t)
+            tickled -> RobotPose(face, facingLeft, armL = 60f + 30f * sin(t * 26f), armR = -60f - 30f * sin(t * 26f), tilt = 7f * sin(t * 26f), lift = 4f * abs(sin(t * 18f)), phase = t)
+            game == GameKind.FLY -> RobotPose(face, false, armL = 40f, armR = -40f, legL = 18f, legR = 8f, tilt = 8f, phase = t)
+            showPoseNow != null -> showPoseNow
+            tiltShown == Tilt.UPSIDE_DOWN -> RobotPose(face, facingLeft, armL = 150f, armR = -150f, rotation = 180f, phase = t)
+            tiltShown != Tilt.LEVEL -> RobotPose(face, tiltShown == Tilt.LEFT, armL = 70f, armR = -70f, tilt = if (tiltShown == Tilt.LEFT) -12f else 12f, phase = t)
+            posing -> photoPose(photoPoseKind, facingLeft, t)
+            eating -> RobotPose(face, facingLeft, armL = -20f, armR = 20f, lift = 2f * abs(sin(t * 14f)), phase = t)
+            // desmaio dramático: tomba de lado e fica estendido
+            fainted && !held && !flying -> RobotPose(face, facingLeft, armL = 70f, armR = -70f, tilt = 88f, lift = -2f, phase = t)
+            // greve: de costas, braços cruzados, parado com o cartaz
+            striking && !held && !flying -> RobotPose(face, facingLeft, armL = 20f, armR = -20f, back = true, phase = t)
+            spinning -> RobotPose(face, facingLeft, armL = 110f, armR = -110f, rotation = spinDeg, phase = t)
+            flinching -> RobotPose(face, facingLeft, armL = -150f, armR = 150f, lift = -4f, phase = t)
+            jkCounting -> RobotPose(face, facingLeft, armL = 10f, armR = -70f + 25f * sin(t * 22f), phase = t)
+            working -> RobotPose(face, false, armL = 12f + 4f * sin(t * 22f), armR = -12f - 4f * sin(t * 22f + 1f), laptop = true, phase = t)
+            // comemorando: pula com os braços para cima
+            celebrating -> {
+                val air = abs(sin(t * 6f))
+                RobotPose(face, facingLeft, armL = 140f, armR = -140f, lift = 12f * air, phase = t)
+            }
+            // de castigo: de costas, braços cruzados para trás, batendo o pé
+            punished -> RobotPose(face, facingLeft, armL = 20f, armR = -20f, back = true, legL = if (sin(t * 8f) > .6f) -10f else 0f, phase = t)
+            // protesto: marcha com o cartaz para o alto
+            protesting -> {
+                val s2 = sin(t * 9f)
+                RobotPose(face, facingLeft, legL = if (walking) 24f * s2 else 0f, legR = if (walking) -24f * s2 else 0f, armL = 165f, armR = -165f, lift = if (walking) 3f * abs(s2) else 0f, antennaOn = (t * 6).toInt() % 2 == 0, phase = t)
+            }
+            sad && !walking -> RobotPose(face, facingLeft, armL = 4f, armR = -4f, tilt = if (facingLeft) -5f else 5f, headTilt = 10f, phase = t)
+            // carinho: inclina para o lado do dedo, todo mole
+            petting -> RobotPose(face, facingLeft, armL = 12f, armR = -12f, tilt = 5f * sin(t * 6f), phase = t)
+            // no colo: esperneia com os braços para cima
+            held -> {
+                val k = sin(t * 14f)
+                RobotPose(face, facingLeft, legL = 18f * sin(t * 10f), legR = -18f * sin(t * 10f + 1f), armL = 120f + 20f * k, armR = -120f - 20f * k, phase = t)
+            }
+            // voando: inclina para onde vai, braços para cima
+            flying -> RobotPose(face, flyVx < 0f, armL = 140f, armR = -140f, legL = 10f, legR = -10f, tilt = (flyVx / 60f).coerceIn(-25f, 25f), phase = t)
+            // pulando para fora de onde ficou cercado
+            hopping -> RobotPose(face, hopVx < 0f, armL = 140f, armR = -140f, legL = 10f, legR = -10f, tilt = 12f * hopVx, phase = t)
+            dizzy -> RobotPose(face, facingLeft, armL = 15f, armR = -15f, tilt = 7f * sin(t * 3f), phase = t)
+            // de frente, braços fechados no meio segurando a arma apontada para você
+            menacing -> RobotPose(face, false, armL = -47f, armR = 47f, tilt = 1.5f * sin(t * 3f), antennaOn = (t * 6).toInt() % 2 == 0, phase = t, gun = GunHold.AIM)
+            // marcha: joelho alto, passo duro, arma atravessada no peito segura pelas duas mãos
+            marching -> {
+                val s = sin(t * 9f)
+                RobotPose(face, facingLeft, legL = 24f * s, legR = -24f * s, armL = -38f, armR = 22f, lift = 3.5f * abs(s), phase = t, gun = GunHold.MARCH)
+            }
+            holdingLetter && !held && !flying -> {
+                val s = if (walking) sin(t * 12f) else 0f
+                RobotPose(face, facingLeft, legL = 16f * s, legR = -16f * s, armL = -40f, armR = 40f, lift = 2f * abs(sin(t * 6f)), blink = blink, phase = t, letter = true)
+            }
+            reacting && reaction == Reaction.GIGGLE -> {
+                val k = ((reactionUntil - now) / 900f).coerceIn(0f, 1f)
+                RobotPose(face, facingLeft, armL = -30f, armR = 30f, lift = 10f * sin(k * Math.PI.toFloat()), blink = blink, phase = t)
+            }
+            face == Face.ANGRY -> {
+                val stomp = sin(t * 18f)
+                RobotPose(face, facingLeft, legL = if (stomp > 0) -14f else 0f, armL = 25f, armR = -25f, antennaOn = (t * 6).toInt() % 2 == 0, phase = t)
+            }
+            focusSulking && !walking -> RobotPose(face, facingLeft, armL = 8f, armR = -8f, back = true, phase = t)
+            // de guarda: de frente, pernas firmes e braços cruzados no peito; a antena pisca devagar
+            guarding && !walking -> RobotPose(face, false, armL = -47f, armR = 47f, legL = 7f, legR = -7f, tilt = 1f * sin(t * 1.5f), antennaOn = (t * 1.2f).toInt() % 2 == 0, phase = t)
+            mood == Mood.DANCING && !reacting -> dancePose(danceMove, face, if (danceMove == DanceMove.MOONWALK) moonFacingLeft else facingLeft, t)
+            sulking && !walking -> RobotPose(face, facingLeft, armL = 8f, armR = -8f, back = true, phase = t)
+            activity == Activity.SEEK_ATTENTION && mood == Mood.NORMAL && !walking -> {
+                val wave = sin(t * 9f)
+                RobotPose(face, facingLeft, armL = 6f, armR = -150f + 22f * wave, lift = 2f * abs(wave), blink = blink, phase = t)
+            }
+            mood == Mood.HAPPY && !walking -> {
+                val hop = sin(t * 5f).coerceAtLeast(0f)
+                RobotPose(face, facingLeft, armL = -20f, armR = 20f, lift = 8f * hop, blink = blink, phase = t)
+            }
+            walking -> {
+                val s = sin(t * 12f)
+                RobotPose(face, facingLeft, legL = 16f * s, legR = -16f * s, armL = -16f * s, armR = 16f * s, lift = 2.5f * abs(s), blink = blink, phase = t)
+            }
+            perch == Perch.SIT && !walking -> {
+                val s = sin(t * 3f)
+                RobotPose(face, facingLeft, legL = -62f + 10f * s, legR = -62f - 10f * s, armL = 12f, armR = -12f, lift = -24f, blink = blink, phase = t)
+            }
+            perch == Perch.HANG && !walking -> {
+                val s = sin(t * 2.5f)
+                RobotPose(face, facingLeft, legL = 6f * s, legR = -6f * s, armL = 122f, armR = -122f, tilt = 3f * s, blink = blink, phase = t)
+            }
+            mood == Mood.TIRED -> RobotPose(face, facingLeft, armL = 8f, armR = -8f, tilt = if (facingLeft) -4f else 4f, phase = t)
+            else -> RobotPose(face, facingLeft, blink = blink, antennaOn = !scanning || (t * 3).toInt() % 2 == 0, phase = t)
         }
-        sad && !walking -> RobotPose(face, facingLeft, armL = 4f, armR = -4f, tilt = if (facingLeft) -5f else 5f, headTilt = 10f, phase = t)
-        // carinho: inclina para o lado do dedo, todo mole
-        petting -> RobotPose(face, facingLeft, armL = 12f, armR = -12f, tilt = 5f * sin(t * 6f), phase = t)
-        // no colo: esperneia com os braços para cima
-        held -> {
-            val k = sin(t * 14f)
-            RobotPose(face, facingLeft, legL = 18f * sin(t * 10f), legR = -18f * sin(t * 10f + 1f), armL = 120f + 20f * k, armR = -120f - 20f * k, phase = t)
-        }
-        // voando: inclina para onde vai, braços para cima
-        flying -> RobotPose(face, flyVx < 0f, armL = 140f, armR = -140f, legL = 10f, legR = -10f, tilt = (flyVx / 60f).coerceIn(-25f, 25f), phase = t)
-        dizzy -> RobotPose(face, facingLeft, armL = 15f, armR = -15f, tilt = 7f * sin(t * 3f), phase = t)
-        // de frente, braços fechados no meio segurando a arma apontada para você
-        menacing -> RobotPose(face, false, armL = -47f, armR = 47f, tilt = 1.5f * sin(t * 3f), antennaOn = (t * 6).toInt() % 2 == 0, phase = t, gun = GunHold.AIM)
-        // marcha: joelho alto, passo duro, arma atravessada no peito segura pelas duas mãos
-        marching -> {
-            val s = sin(t * 9f)
-            RobotPose(face, facingLeft, legL = 24f * s, legR = -24f * s, armL = -38f, armR = 22f, lift = 3.5f * abs(s), phase = t, gun = GunHold.MARCH)
-        }
-        holdingLetter && !held && !flying -> {
-            val s = if (walking) sin(t * 12f) else 0f
-            RobotPose(face, facingLeft, legL = 16f * s, legR = -16f * s, armL = -40f, armR = 40f, lift = 2f * abs(sin(t * 6f)), blink = blink, phase = t, letter = true)
-        }
-        reacting && reaction == Reaction.GIGGLE -> {
-            val k = ((reactionUntil - now) / 900f).coerceIn(0f, 1f)
-            RobotPose(face, facingLeft, armL = -30f, armR = 30f, lift = 10f * sin(k * Math.PI.toFloat()), blink = blink, phase = t)
-        }
-        face == Face.ANGRY -> {
-            val stomp = sin(t * 18f)
-            RobotPose(face, facingLeft, legL = if (stomp > 0) -14f else 0f, armL = 25f, armR = -25f, antennaOn = (t * 6).toInt() % 2 == 0, phase = t)
-        }
-        mood == Mood.DANCING && !reacting -> dancePose(danceMove, face, if (danceMove == DanceMove.MOONWALK) moonFacingLeft else facingLeft, t)
-        sulking && !walking -> RobotPose(face, facingLeft, armL = 8f, armR = -8f, back = true, phase = t)
-        activity == Activity.SEEK_ATTENTION && mood == Mood.NORMAL && !walking -> {
-            val wave = sin(t * 9f)
-            RobotPose(face, facingLeft, armL = 6f, armR = -150f + 22f * wave, lift = 2f * abs(wave), blink = blink, phase = t)
-        }
-        mood == Mood.HAPPY && !walking -> {
-            val hop = sin(t * 5f).coerceAtLeast(0f)
-            RobotPose(face, facingLeft, armL = -20f, armR = 20f, lift = 8f * hop, blink = blink, phase = t)
-        }
-        walking -> {
-            val s = sin(t * 12f)
-            RobotPose(face, facingLeft, legL = 16f * s, legR = -16f * s, armL = -16f * s, armR = 16f * s, lift = 2.5f * abs(s), blink = blink, phase = t)
-        }
-        perch == Perch.SIT && !walking -> {
-            val s = sin(t * 3f)
-            RobotPose(face, facingLeft, legL = -62f + 10f * s, legR = -62f - 10f * s, armL = 12f, armR = -12f, lift = -24f, blink = blink, phase = t)
-        }
-        perch == Perch.HANG && !walking -> {
-            val s = sin(t * 2.5f)
-            RobotPose(face, facingLeft, legL = 6f * s, legR = -6f * s, armL = 122f, armR = -122f, tilt = 3f * s, blink = blink, phase = t)
-        }
-        mood == Mood.TIRED -> RobotPose(face, facingLeft, armL = 8f, armR = -8f, tilt = if (facingLeft) -4f else 4f, phase = t)
-        else -> RobotPose(face, facingLeft, blink = blink, antennaOn = !scanning || (t * 3).toInt() % 2 == 0, phase = t)
+        return pose.copy(lookX = lookX, lookY = lookY, belly = belly, accessory = wornAccessory(face, hour, dnd, headset, special, accessory, weather))
     }
 
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -2052,25 +2231,23 @@ fun RobotPet(
         }
     }
 
-    if (bugs.isNotEmpty()) {
+    val hasBugs by remember { derivedStateOf { bugs.isNotEmpty() } }
+    if (hasBugs) {
         Canvas(Modifier.fillMaxSize()) {
             val s = with(density) { 7.dp.toPx() }
             bugs.forEach { drawBug(color, Offset(it.x, it.y), s, t) }
         }
     }
-    fly?.let { s -> flyWorld?.let { w ->
+    // voo: os muros andam a cada quadro, mas só o desenho os lê; o placar muda quando passa um muro
+    flyWorld?.let { w ->
+        val flyScore by remember { derivedStateOf { fly?.score } }
         Canvas(Modifier.fillMaxSize()) {
+            val s = fly ?: return@Canvas
             drawFlyWalls(color, s, w)
             drawShowProps(color, ShowRun(Show.JETPACK, 0L), 0f, t, pos.value, widthPx, heightPx, Offset.Zero)
         }
-        Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
-            androidx.compose.material3.Text(
-                "${s.score}" + if (flyBest > 0) "  ·  recorde $flyBest" else "",
-                color = color,
-                modifier = Modifier.padding(top = 56.dp).background(androidx.compose.ui.graphics.Color(0xCC0C0C0E), androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 5.dp),
-            )
-        }
-    } }
+        flyScore?.let { score -> FlyHud(color, score, flyBest) }
+    }
     if (game == GameKind.MEMORY) {
         Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
             MemoryPanel(color, memoryLit, memoryYourTurn, memorySeq.size, memoryBest, onPad = { pad ->
@@ -2085,10 +2262,11 @@ fun RobotPet(
     }
     if (game == GameKind.DUEL && duelMessage.isNotEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
-            DuelPanel(color, duelMessage, duelYou, duelHim, duelBest)
+            DuelPanel(color, duelMessage, duelYou, duelHim, duelBest, name = name)
         }
     }
-    if (bubbles.isNotEmpty() || pops.isNotEmpty()) {
+    val hasBubbles by remember { derivedStateOf { bubbles.isNotEmpty() || pops.isNotEmpty() } }
+    if (hasBubbles) {
         Canvas(Modifier.fillMaxSize()) {
             bubbles.forEach { drawBubble(color, Offset(it.x, it.y), it.r) }
             pops.forEach { (c, at) -> drawPop(color, c, with(density) { 18.dp.toPx() }, ((now - at) / 400f).coerceIn(0f, 1f)) }
@@ -2130,6 +2308,9 @@ fun RobotPet(
         var stray = Offset.Zero
         var nextStray = System.currentTimeMillis() + 20_000
         var last = 0L
+        // não pousa em cima do que se toca: o alvo dele sai de dentro dos obstáculos (sem alocar por quadro)
+        val clearOut = FloatArray(2)
+        val buddyPad = heightPx * .16f
         while (true) {
             androidx.compose.runtime.withFrameNanos { nanos ->
                 val dt = if (last == 0L) .016f else ((nanos - last) / 1e9f).coerceIn(0f, .05f)
@@ -2170,24 +2351,29 @@ fun RobotPet(
                     buddy == Buddy.DRONE -> pos.value + Offset(widthPx * .5f + side * widthPx * .9f, heightPx * .12f + sin(n / 400f) * 8f)
                     else -> pos.value + Offset(widthPx * .5f - side * widthPx * .95f, heightPx * .94f)
                 }
-                buddyAt = if (buddyAt.isSpecified) buddyAt + (goal - buddyAt) * (dt * 3.5f).coerceAtMost(1f) else goal
+                val free = if (bug == null && pushOut(goal.x, goal.y, currentObstacles, buddyPad, clearOut)) {
+                    Offset(clearOut[0].coerceIn(a.l, a.r), clearOut[1].coerceIn(a.t, a.b))
+                } else goal
+                buddyAt = if (buddyAt.isSpecified) buddyAt + (free - buddyAt) * (dt * 3.5f).coerceAtMost(1f) else free
             }
             // segue o mesmo ritmo do relógio: quadro a quadro só com você mexendo nele
             if (clockGap > 0L) delay(clockGap)
         }
     }
-    if (buddy != Buddy.NONE && buddyAt.isSpecified && visible > 0f && !hidden) {
+    // o bichinho anda a cada quadro: aqui só se lê se ele existe e se está livre para tocar
+    val buddyPlaced by remember { derivedStateOf { buddyAt.isSpecified } }
+    if (buddy != Buddy.NONE && buddyPlaced && visible > 0f && !hidden) {
         val napping = asleep || show?.kind == Show.NAP_TOGETHER
         Canvas(Modifier.fillMaxSize()) {
             drawBuddy(color, buddy, buddyAt, heightPx / 170f, t, napping)
             val u = heightPx / 170f
             val run = showNow
-            if (run?.kind == Show.FETCH) drawCircle(color, 7f * u, fetchBall(showK, pos.value + Offset(widthPx * .8f, heightPx * .5f), fetchLanding, buddyAt), style = androidx.compose.ui.graphics.drawscope.Stroke(2f * u))
+            if (run?.kind == Show.FETCH) drawCircle(color, 7f * u, fetchBall(showKAt(now), pos.value + Offset(widthPx * .8f, heightPx * .5f), fetchLanding, buddyAt), style = androidx.compose.ui.graphics.drawscope.Stroke(2f * u))
             if (run?.kind == Show.BUDDY && buddySteals(run.variant)) drawRoundRect(color, buddyAt + Offset(10f * u, -3f * u), androidx.compose.ui.geometry.Size(16f * u, 6f * u))
         }
         // voz e coração do bichinho, em balãozinho próprio
-        val heart = now < buddyHeartUntil
-        val voice = buddyLine?.takeIf { now < buddyLineUntil }
+        val heart by remember { derivedStateOf { now < buddyHeartUntil } }
+        val voice by remember { derivedStateOf { buddyLine?.takeIf { now < buddyLineUntil } } }
         if (heart || voice != null) {
             androidx.compose.material3.Text(
                 if (heart) "♥" else voice.orEmpty(),
@@ -2201,7 +2387,8 @@ fun RobotPet(
         }
         // tocar no bichinho: só quando ele não está em cima de nada tocável
         val r = with(density) { 26.dp.toPx() }
-        if (game == null && currentObstacles.none { it.intersects(Area(buddyAt.x - r, buddyAt.y - r, buddyAt.x + r, buddyAt.y + r)) }) {
+        val buddyFree by remember { derivedStateOf { currentObstacles.none { it.intersects(Area(buddyAt.x - r, buddyAt.y - r, buddyAt.x + r, buddyAt.y + r)) } } }
+        if (game == null && buddyFree) {
             Box(
                 Modifier
                     .offset { IntOffset((buddyAt.x - r).roundToInt(), (buddyAt.y - r).roundToInt()) }
@@ -2231,42 +2418,47 @@ fun RobotPet(
         }
     }
     // o visitante e o que ele traz
+    val speechShown by remember { derivedStateOf { speech != null && now < speechUntil } }
     visitor?.let { v ->
         visitNow?.let { scene ->
-            val at = guestPlace(scene, visitK, guestStand, guestEdge)
-            val guestPose = (visitPair?.second ?: RobotPose()).copy(accessory = visibleAccessory(v.accessory, visitPair?.second?.face ?: Face.NORMAL))
+            // onde o visitante está neste quadro: lido só no desenho e no layout
+            fun guestAt(now: Long) = guestPlace(scene, visitKAt(now), guestStand, guestEdge)
             Canvas(Modifier.fillMaxSize()) {
-                translate(at.x, at.y) { drawRobot(v.color, guestPose, heightPx) }
+                val n = now
+                val at = guestAt(n)
+                val pair = visitPairAt(t, n)
+                val guestPose = (pair?.second ?: RobotPose()).copy(accessory = visibleAccessory(v.accessory, pair?.second?.face ?: Face.NORMAL))
+                // o visitante vem com o visual dele; o tamanho dele vale com os pés no mesmo chão
+                val guestH = heightPx / clampLookScale(look.scale) * clampLookScale(v.look.scale)
+                translate(at.x, at.y + heightPx - guestH) { drawRobot(v.color, guestPose, guestH, v.look) }
                 if (v.buddy != Buddy.NONE) drawBuddy(v.color, v.buddy, at + Offset(if (at.x > pos.value.x) widthPx * 1.05f else -widthPx * .1f, heightPx * .92f), heightPx / 170f, t)
-                if (scene == VisitScene.BALL) drawCircle(color, heightPx * .05f, ballAt(visitK, pos.value + Offset(widthPx / 2, heightPx * .9f), at + Offset(widthPx / 2, heightPx * .9f), heightPx))
+                if (scene == VisitScene.BALL) drawCircle(color, heightPx * .05f, ballAt(visitKAt(n), pos.value + Offset(widthPx / 2, heightPx * .9f), at + Offset(widthPx / 2, heightPx * .9f), heightPx))
             }
             androidx.compose.material3.Text(
                 v.name,
                 color = v.color,
                 fontSize = 11.sp,
-                modifier = Modifier.offset { IntOffset(at.x.roundToInt(), (at.y + heightPx + 2f).roundToInt()) },
+                modifier = Modifier.offset { guestAt(now).let { at -> IntOffset(at.x.roundToInt(), (at.y + heightPx + 2f).roundToInt()) } },
             )
-            guestLine?.takeIf { now < guestLineUntil }?.let { line ->
-                SpeechBubble(
-                    text = line,
-                    color = v.color,
-                    modifier = Modifier.layout { m, c ->
-                        val p = m.measure(c.copy(minWidth = 0, minHeight = 0))
-                        layout(p.width, p.height) {
-                            val x = (at.x + widthPx / 2 - p.width / 2).coerceIn(area.l, (area.r - p.width).coerceAtLeast(area.l))
-                            // com o outro falando, sobe uma linha para os balões não se cobrirem
-                            val above = if (speech != null && now < speechUntil) p.height + with(density) { 6.dp.toPx() } else 0f
-                            p.place(x.roundToInt(), (at.y - p.height - above).coerceAtLeast(0f).roundToInt())
-                        }
-                    },
-                )
-            }
+            val guestSpeaking by remember { derivedStateOf { guestLine?.takeIf { now < guestLineUntil } } }
+            GlitchSpeech(
+                text = guestSpeaking,
+                color = v.color,
+                place = { w, h ->
+                    val at = guestAt(now)
+                    val x = (at.x + widthPx / 2 - w / 2).coerceIn(area.l, (area.r - w).coerceAtLeast(area.l))
+                    // com o outro falando, sobe uma linha para os balões não se cobrirem
+                    val above = if (speechShown) h + with(density) { 6.dp.toPx() } else 0f
+                    IntOffset(x.roundToInt(), (at.y - h - above).coerceAtLeast(0f).roundToInt())
+                },
+            )
         }
     }
     showNow?.let { run ->
         Canvas(Modifier.fillMaxSize()) {
-            if (run.kind == Show.CLONES) drawBattle(color, run, showK, t, pos.value, widthPx, heightPx, battleLeft, battleRight, battleEvil)
-            else drawShowProps(color, run, showK, t, pos.value, widthPx, heightPx, gardenGround ?: Offset.Zero)
+            val k = showKAt(now)
+            if (run.kind == Show.CLONES) drawBattle(color, run, k, t, pos.value, widthPx, heightPx, battleLeft, battleRight, battleEvil)
+            else drawShowProps(color, run, k, t, pos.value, widthPx, heightPx, gardenGround ?: Offset.Zero)
         }
     }
 
@@ -2283,8 +2475,8 @@ fun RobotPet(
         contentAlignment = androidx.compose.ui.Alignment.Center,
         modifier = Modifier
             .offset { IntOffset((pos.value.x - pad).roundToInt(), (pos.value.y - pad).roundToInt()) }
-            .size(with(density) { widthPx.toDp() } + TOUCH_PAD * 2, ROBOT_HEIGHT + TOUCH_PAD * 2)
-            .alpha(visible)
+            .size(with(density) { widthPx.toDp() } + TOUCH_PAD * 2, robotHeight + TOUCH_PAD * 2)
+            .graphicsLayer { alpha = visible }
             .onPlaced { placedAt = it.positionInParent() }
             .then(if (hidden) Modifier.size(0.dp) else Modifier)
             .onGloballyPositioned { rootBounds = it.boundsInRoot() }
@@ -2435,15 +2627,16 @@ fun RobotPet(
                 }
             },
     ) {
-        val dressed = pose.copy(lookX = lookX, lookY = lookY, belly = belly, accessory = wornAccessory(face, hour, dnd, headset, special, accessory, weather))
-        Canvas(Modifier.size(with(density) { widthPx.toDp() }, ROBOT_HEIGHT)) { drawRobot(color, dressed) }
+        // a pose sai do relógio dentro do desenho: andar, piscar e dançar só redesenham
+        Canvas(Modifier.size(with(density) { widthPx.toDp() }, robotHeight)) { drawRobot(color, robotPose(t, now), look = look) }
     }
 
     // bola: dá para pegar e jogar também
-    ball?.let { b ->
+    val hasBall by remember { derivedStateOf { ball != null } }
+    if (hasBall) {
         Box(
             Modifier
-                .offset { IntOffset(b.x.roundToInt(), b.y.roundToInt()) }
+                .offset { ball?.let { b -> IntOffset(b.x.roundToInt(), b.y.roundToInt()) } ?: IntOffset.Zero }
                 .size(with(density) { ballPx.toDp() })
                 .pointerInput(Unit) {
                     awaitEachGesture {
@@ -2475,7 +2668,8 @@ fun RobotPet(
     }
 
     // bolinhas de papel da revolução
-    if (papers.isNotEmpty()) {
+    val hasPapers by remember { derivedStateOf { papers.isNotEmpty() } }
+    if (hasPapers) {
         Canvas(Modifier.fillMaxSize()) {
             papers.forEach { b ->
                 val c = Offset(b.x, b.y)
@@ -2503,30 +2697,52 @@ fun RobotPet(
         }
     }
 
+    // contador discreto do foco, do lado dele na altura dos pés (embaixo ele cobriria a lista)
+    if (guarding && visible > 0f && !hidden) {
+        val gap = with(density) { 4.dp.toPx() }
+        // muda uma vez por segundo, não a cada quadro
+        val focusClock by remember(focusEndsAt) { derivedStateOf { GlitchFocus.clock(FocusState(endsAt = focusEndsAt), now) } }
+        androidx.compose.material3.Text(
+            "foco $focusClock",
+            color = color.copy(alpha = .8f),
+            fontSize = 11.sp,
+            modifier = Modifier
+                .layout { m, c ->
+                    val pl = m.measure(c.copy(minWidth = 0, minHeight = 0))
+                    layout(pl.width, pl.height) {
+                        val right = pos.value.x + widthPx + gap
+                        val x = if (right + pl.width <= area.r) right else (pos.value.x - gap - pl.width).coerceAtLeast(area.l)
+                        pl.place(x.roundToInt(), (pos.value.y + heightPx - pl.height).roundToInt())
+                    }
+                }
+                .background(Color(0x990C0C0E), RoundedCornerShape(8.dp))
+                .padding(horizontal = 6.dp, vertical = 1.dp),
+        )
+    }
+
     // fogos em cima dele
     if (celebrating) {
         val fw = with(density) { 280.dp.toPx() }
         val fh = with(density) { 240.dp.toPx() }
-        val p = 1f - ((fireworksUntil - now) / 2_400f).coerceIn(0f, 1f)
         Canvas(
             Modifier
                 .offset { IntOffset((pos.value.x + widthPx / 2 - fw / 2).roundToInt(), (pos.value.y - fh * .8f).roundToInt()) }
                 .size(with(density) { fw.toDp() }, with(density) { fh.toDp() }),
-        ) { drawFireworks(color, p) }
+        ) { drawFireworks(color, 1f - ((fireworksUntil - now) / 2_400f).coerceIn(0f, 1f)) }
     }
 
     // cartaz: protesto (sempre) e castigo (de vez em quando)
     val signText = if (protesting) protestSign else if (punished) punishSign else null
     val signShown = signText != null && visible > 0f
     if (signShown) {
-        val cx = pos.value.x + widthPx / 2
-        val top = pos.value.y + with(density) { 6.dp.toPx() }
         Placard(
             signText!!,
             color,
             Modifier.onSizeChanged { signHeight = it.height }.layout { m, c ->
                 val pl = m.measure(c.copy(minWidth = 0, minHeight = 0))
                 layout(pl.width, pl.height) {
+                    val cx = pos.value.x + widthPx / 2
+                    val top = pos.value.y + 6.dp.toPx()
                     val x = (cx - pl.width / 2).coerceIn(area.l, (area.r - pl.width).coerceAtLeast(area.l))
                     pl.place(x.roundToInt(), (top - pl.height).coerceAtLeast(0f).roundToInt())
                 }
@@ -2535,37 +2751,49 @@ fun RobotPet(
     }
 
     if (menuOpen) {
-        val cx = pos.value.x + widthPx / 2
-        val top = pos.value.y
+        val canFocus by GlitchFocusLive.requests.subscriptionCount.collectAsState()
+        val snapshot by GlitchLive.state.collectAsState()
         PlayMenu(
             color = color,
-            onPick = { startGame(it) },
-            onClose = { menuOpen = false },
+            name = name,
+            look = look,
+            bond = bond,
+            doing = snapshot?.doing,
             talkTo = aiPackage?.let { p -> runCatching { context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(p, 0)).toString() }.getOrNull() },
-            onTalk = { menuOpen = false; GlitchTalk.requests.tryEmit(Unit) },
-            onPhoto = { takePhoto() },
-            modifier = Modifier.layout { m, c ->
-                val pl = m.measure(c.copy(minWidth = 0, minHeight = 0))
-                layout(pl.width, pl.height) {
-                    val x = (cx - pl.width / 2).coerceIn(area.l, (area.r - pl.width).coerceAtLeast(area.l))
-                    pl.place(x.roundToInt(), menuTop(top, heightPx, pl.height.toFloat(), area).roundToInt())
+            canFocus = canFocus > 0,
+            onAction = { action ->
+                when (action) {
+                    PlayAction.TICKLE -> {
+                        // o mesmo das cócegas com o dedo
+                        menuOpen = false
+                        tickleUntil = System.currentTimeMillis() + 1_600
+                        say(TICKLE_LINES.random(brainRandom), 1_600)
+                        bond = (bond + .01f).coerceIn(0f, 1f)
+                    }
+                    PlayAction.PHOTO -> takePhoto()
+                    PlayAction.FOCUS -> { menuOpen = false; GlitchFocusLive.requests.tryEmit(Unit) }
+                    PlayAction.TALK -> { menuOpen = false; GlitchTalk.requests.tryEmit(Unit) }
+                    PlayAction.LOOK -> { menuOpen = false; GlitchSignals.openStudio.tryEmit(Unit) }
+                    else -> action.game?.let { startGame(it) }
                 }
             },
+            onClose = { menuOpen = false },
         )
     }
 
     if (game == GameKind.JOKENPO && !jkCounting) {
-        val cx = pos.value.x + widthPx / 2
-        val below = pos.value.y + heightPx + with(density) { 10.dp.toPx() }
         JokenpoPanel(
             color = color,
             choosing = jkChoosing,
+            outcome = jkOutcome?.takeIf { !jkChoosing },
             onHand = { playJokenpo(it) },
             onAgain = { jkChoosing = true; jkGlitch = null; say("Agora vai!", 1_200) },
             onStop = { game = null; say("Valeu pelo jogo!", 1_600) },
             modifier = Modifier.layout { m, c ->
                 val pl = m.measure(c.copy(minWidth = 0, minHeight = 0))
                 layout(pl.width, pl.height) {
+                    val cx = pos.value.x + widthPx / 2
+                    val below = pos.value.y + heightPx + 10.dp.toPx()
                     val x = (cx - pl.width / 2).coerceIn(area.l, (area.r - pl.width).coerceAtLeast(area.l))
                     val y = below.coerceAtMost(area.b - pl.height)
                     pl.place(x.roundToInt(), y.roundToInt())
@@ -2574,67 +2802,31 @@ fun RobotPet(
         )
     }
 
-    hint?.takeIf { now < hintUntil }?.let { (p, text) ->
-        SpeechBubble(
-            text = text,
-            color = color,
-            modifier = Modifier.layout { m, c ->
-                val pl = m.measure(c.copy(minWidth = 0, minHeight = 0))
-                layout(pl.width, pl.height) {
-                    val x = (p.x - pl.width / 2).coerceIn(area.l, (area.r - pl.width).coerceAtLeast(area.l))
-                    pl.place(x.roundToInt(), (p.y - pl.height - 20f).coerceAtLeast(0f).roundToInt())
-                }
-            },
-        )
-    }
+    val hintNow by remember { derivedStateOf { hint?.takeIf { now < hintUntil } } }
+    GlitchSpeech(
+        text = hintNow?.second,
+        color = color,
+        place = { w, h ->
+            val p = hintNow?.first ?: Offset.Zero
+            val x = (p.x - w / 2).coerceIn(area.l, (area.r - w).coerceAtLeast(area.l))
+            IntOffset(x.roundToInt(), (p.y - h - 20f).coerceAtLeast(0f).roundToInt())
+        },
+    )
 
-    val line = speech
-    if (line != null && now < speechUntil && visible > 0f) {
-        val cx = pos.value.x + widthPx / 2
-        // com cartaz na mão, o balão sai acima do cartaz
-        val top = if (signShown) pos.value.y + with(density) { 6.dp.toPx() } - signHeight else pos.value.y - with(density) { 2.dp.toPx() }
-        SpeechBubble(
-            text = line,
-            color = color,
-            modifier = Modifier.layout { m, c ->
-                val p = m.measure(c.copy(minWidth = 0, minHeight = 0))
-                layout(p.width, p.height) {
-                    // centralizado em cima da cabeça, sem sair da tela
-                    val x = (cx - p.width / 2).coerceIn(area.l, (area.r - p.width).coerceAtLeast(area.l))
-                    // sem espaço acima do cartaz: vai para baixo dele, para não cobrir
-                    val y = if (signShown && top - p.height < 0f) pos.value.y + heightPx else (top - p.height).coerceAtLeast(0f)
-                    p.place(x.roundToInt(), y.roundToInt())
-                }
-            },
-        )
-    }
-}
-
-/** Balãozinho com rabinho apontando para a cabeça dele; na cor do traço, fundo escuro para dar leitura. */
-@Composable
-private fun SpeechBubble(text: String, color: Color, modifier: Modifier = Modifier) {
-    androidx.compose.foundation.layout.Column(modifier, horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-        androidx.compose.material3.Text(
-            text,
-            color = color,
-            fontSize = 13.sp,
-            maxLines = 4,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            modifier = Modifier
-                .widthIn(max = 240.dp)
-                .background(Color(0xE60C0C0E), RoundedCornerShape(12.dp))
-                .border(1.dp, color.copy(alpha = .6f), RoundedCornerShape(12.dp))
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-        )
-        Canvas(Modifier.size(12.dp, 6.dp)) {
-            val tail = androidx.compose.ui.graphics.Path().apply {
-                moveTo(0f, 0f); lineTo(size.width, 0f); lineTo(size.width / 2, size.height); close()
-            }
-            drawPath(tail, Color(0xE60C0C0E))
-            drawLine(color.copy(alpha = .6f), Offset(0f, 0f), Offset(size.width / 2, size.height), 1.dp.toPx())
-            drawLine(color.copy(alpha = .6f), Offset(size.width, 0f), Offset(size.width / 2, size.height), 1.dp.toPx())
-        }
-    }
+    GlitchSpeech(
+        text = speech?.takeIf { speechShown && visible > 0f },
+        color = color,
+        place = { w, h ->
+            val cx = pos.value.x + widthPx / 2
+            // com cartaz na mão, o balão sai acima do cartaz
+            val top = if (signShown) pos.value.y + with(density) { 6.dp.toPx() } - signHeight else pos.value.y - with(density) { 2.dp.toPx() }
+            // centralizado em cima da cabeça, sem sair da tela
+            val x = (cx - w / 2).coerceIn(area.l, (area.r - w).coerceAtLeast(area.l))
+            // sem espaço acima do cartaz: vai para baixo dele, para não cobrir
+            val y = if (signShown && top - h < 0f) pos.value.y + heightPx else (top - h).coerceAtLeast(0f)
+            IntOffset(x.roundToInt(), y.roundToInt())
+        },
+    )
 }
 
 /**

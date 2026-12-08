@@ -49,20 +49,17 @@ fun WallpaperRotationSection(settings: LauncherSettings, onChange: ((LauncherSet
             else -> runCatching { folderLabel(DocumentsContract.getTreeDocumentId(Uri.parse(folder))) }.getOrDefault("Pasta escolhida")
         }
     }
-    Text(
-        "Papel de parede que muda",
-        color = Color.White,
-        modifier = Modifier.fillMaxWidth().clickable { picker.launch(null) }.padding(top = 12.dp, bottom = 4.dp),
-    )
-    Text(
-        "$status. Toque para escolher a pasta. Troca só a tela inicial, ao voltar para ela (tira vídeo ou GIF que esteja lá); o bloqueio fica como está.",
-        color = Color.White.copy(alpha = 0.5f),
-        fontSize = 12.sp,
-        modifier = Modifier.padding(bottom = 8.dp),
-    )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        WallpaperInterval.entries.forEach { i ->
-            Chip(i.label, settings.wallpaperInterval == i) { onChange { it.copy(wallpaperInterval = i) } }
+    val tint = SettingsPage.WALLPAPER.tint
+    NavItem("wallpaperFolder", Pic.FOLDER, tint, hint = "$status. Troca só a tela inicial, ao voltar para ela (tira vídeo ou GIF que esteja lá); o bloqueio fica como está.") {
+        picker.launch(null)
+    }
+    RowDivider()
+    GroupBlock(id = "wallpaperInterval") {
+        BlockLabel(Pic.TIMER, tint, SettingsCatalog["wallpaperInterval"].title)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            WallpaperInterval.entries.forEach { i ->
+                Chip(i.label, settings.wallpaperInterval == i) { onChange { it.copy(wallpaperInterval = i) } }
+            }
         }
     }
 }

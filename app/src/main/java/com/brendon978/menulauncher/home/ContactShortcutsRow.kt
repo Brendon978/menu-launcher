@@ -4,6 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import com.brendon978.menulauncher.ui.Shapes
+import com.brendon978.menulauncher.ui.Space
+import com.brendon978.menulauncher.ui.Surfaces
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,23 +33,24 @@ import com.brendon978.menulauncher.settings.contactInitials
 fun ContactShortcutsRow(contacts: List<ContactShortcut>, color: Color) {
     val context = LocalContext.current
     Row(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.padding(top = 10.dp).petObstacle("contatos"),
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
+        modifier = Modifier.padding(top = Space.m).petObstacle("contatos"),
     ) {
         contacts.forEach { contact ->
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .border(1.dp, color.copy(alpha = .4f), CircleShape)
+                    .size(40.dp)
+                    .clip(Shapes.s)
+                    .background(Surfaces.card.copy(alpha = .55f))
+                    .border(1.dp, color.copy(alpha = .22f), Shapes.s)
                     .clickable {
                         runCatching {
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(contact.uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }.onFailure { Toast.makeText(context, "Não consegui abrir esse contato", Toast.LENGTH_SHORT).show() }
                     },
             ) {
-                Text(contactInitials(contact.name), color = color, fontSize = 13.sp, maxLines = 1)
+                Text(contactInitials(contact.name), color = color, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1)
             }
         }
     }

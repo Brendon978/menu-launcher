@@ -57,8 +57,8 @@ class AppRepository(context: Context) {
             .firstOrNull { it.componentName.className == key.activityName }
     }
 
-    fun launch(key: AppKey, sourceBounds: Rect? = null) {
+    fun launch(key: AppKey, sourceBounds: Rect? = null, options: android.os.Bundle? = null) {
         val user = userOf(key) ?: return
-        launcherApps.startMainActivity(ComponentName(key.packageName, key.activityName), user, sourceBounds, null)
+        launcherApps.startMainActivity(ComponentName(key.packageName, key.activityName), user, sourceBounds, options)
     }
 }

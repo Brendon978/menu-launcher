@@ -9,6 +9,10 @@ enum class GestureAction(val label: String) {
     CAMERA("Câmera"),
     TORCH("Lanterna"),
     APP("Abrir um app"),
+    /** Liga o modo foco do Glitch (com ele ligado, diz quanto falta). */
+    FOCUS("Modo foco"),
+    /** Bloqueia a tela pelo serviço de acessibilidade opcional (desligado por padrão). */
+    LOCK("Bloquear tela"),
     NONE("Nada"),
 }
 

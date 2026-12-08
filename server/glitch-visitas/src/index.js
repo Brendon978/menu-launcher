@@ -1,4 +1,4 @@
-// Visitas entre Glitches. Guarda só nome, cor, acessório, bichinho e quem é amigo de quem.
+// Visitas entre Glitches. Guarda só nome, cor, visual, acessório, bichinho e quem é amigo de quem.
 // Visita é recado: quem manda deixa aqui, o launcher do amigo busca e ela some.
 
 const ALFABETO = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // sem 0, O, 1 e I, que se confundem
@@ -33,7 +33,10 @@ function perfil(b) {
   if (name.length < 1 || [...name].length > 16 || /[\u0000-\u001f\u007f]/.test(name)) return null;
   if (typeof color !== "string" || !/^#[0-9A-Fa-f]{6}$/.test(color)) return null;
   for (const v of [accessory, buddy]) if (typeof v !== "string" || !/^[A-Z_]{1,24}$/.test(v)) return null;
-  return { name, color: color.toUpperCase(), accessory, buddy };
+  // visual do Estúdio ("body=ROUND;eyes=LED;..."), opcional: launcher antigo não manda e vale o clássico
+  const look = b.look === undefined ? "" : b.look;
+  if (typeof look !== "string" || !/^[A-Za-z0-9=;.#_]{0,200}$/.test(look)) return null;
+  return { name, color: color.toUpperCase(), accessory, buddy, look };
 }
 
 async function corpo(req) {
@@ -61,8 +64,8 @@ async function criar(req, env) {
   for (let i = 0; i < 5; i++) {
     const code = novoCodigo();
     const r = await env.DB.prepare(
-      "INSERT OR IGNORE INTO glitches (code, secret_hash, name, color, accessory, buddy, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    ).bind(code, secretHash, p.name, p.color, p.accessory, p.buddy, Date.now()).run();
+      "INSERT OR IGNORE INTO glitches (code, secret_hash, name, color, accessory, buddy, look, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(code, secretHash, p.name, p.color, p.accessory, p.buddy, p.look, Date.now()).run();
     if (r.meta.changes === 1) return json({ code, secret }, 201);
   }
   return erro(503, "tente_de_novo");
@@ -71,8 +74,8 @@ async function criar(req, env) {
 async function atualizar(req, env, eu) {
   const p = perfil(await corpo(req));
   if (!p) return erro(400, "perfil_invalido");
-  await env.DB.prepare("UPDATE glitches SET name = ?, color = ?, accessory = ?, buddy = ? WHERE code = ?")
-    .bind(p.name, p.color, p.accessory, p.buddy, eu).run();
+  await env.DB.prepare("UPDATE glitches SET name = ?, color = ?, accessory = ?, buddy = ?, look = ? WHERE code = ?")
+    .bind(p.name, p.color, p.accessory, p.buddy, p.look, eu).run();
   return json({ ok: true });
 }
 
@@ -80,11 +83,11 @@ async function atualizar(req, env, eu) {
 async function amigos(env, eu) {
   const { results } = await env.DB.prepare(
     `SELECT f.friend AS code, EXISTS(SELECT 1 FROM friends v WHERE v.owner = f.friend AND v.friend = f.owner) AS mutual,
-            g.name, g.color, g.accessory, g.buddy
+            g.name, g.color, g.accessory, g.buddy, g.look
      FROM friends f JOIN glitches g ON g.code = f.friend WHERE f.owner = ? ORDER BY f.friend`,
   ).bind(eu).all();
   return results.map((r) =>
-    r.mutual ? { code: r.code, mutual: true, name: r.name, color: r.color, accessory: r.accessory, buddy: r.buddy }
+    r.mutual ? { code: r.code, mutual: true, name: r.name, color: r.color, accessory: r.accessory, buddy: r.buddy, look: r.look }
       : { code: r.code, mutual: false });
 }
 
@@ -134,7 +137,7 @@ async function buscar(env, eu) {
   const codes = results.map((r) => r.from_code);
   const marcas = codes.map(() => "?").join(",");
   const perfis = await env.DB.prepare(
-    `SELECT g.code, g.name, g.color, g.accessory, g.buddy FROM glitches g
+    `SELECT g.code, g.name, g.color, g.accessory, g.buddy, g.look FROM glitches g
      JOIN friends a ON a.owner = ? AND a.friend = g.code
      WHERE g.code IN (${marcas})`,
   ).bind(eu, ...codes).all();

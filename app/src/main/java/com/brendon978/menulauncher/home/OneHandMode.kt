@@ -1,5 +1,8 @@
 package com.brendon978.menulauncher.home
 
+import com.brendon978.menulauncher.ui.Motion
+import androidx.compose.animation.togetherWith
+
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,7 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.brendon978.menulauncher.apps.AppEntry
 import com.brendon978.menulauncher.apps.LetterIndex
+import com.brendon978.menulauncher.pet.petArea
 import com.brendon978.menulauncher.pet.petObstacle
 import com.brendon978.menulauncher.icons.IconRenderer
 import com.brendon978.menulauncher.settings.LauncherSettings
@@ -70,9 +74,11 @@ fun OneHandMode(
     // travessura do Glitch: empurra o primeiro favorito até você cutucar ele
     val pushed by androidx.compose.animation.core.animateDpAsState(
         if (com.brendon978.menulauncher.pet.GlitchMischief.current.value == com.brendon978.menulauncher.pet.Mischief.ICON) 46.dp else 0.dp,
+        Motion.spring(),
         label = "empurrao",
     )
     val color = Color(strokeColor)
+    val tap = rememberLightTap()
 
     val shown = if (selected == LetterIndex.STAR) favorites else groups[selected].orEmpty()
     val header = when {
@@ -91,34 +97,49 @@ fun OneHandMode(
                 .fillMaxWidth()
                 .heightIn(max = listMax)
                 .padding(start = 22.dp, end = 52.dp)
-                .petObstacle("list"),
+                // a coluna é só referência (ele senta em cima); obstáculo é o que tem dentro, justo
+                .petArea("list"),
         ) {
             if (settings.showMostUsed && selected == LetterIndex.STAR) {
                 val most = remember(settings.usage, activeFavorites, byKey) {
                     com.brendon978.menulauncher.settings.Usage.top(settings.usage, 5, activeFavorites.toSet()).mapNotNull { byKey[it] }
                 }
                 if (most.isNotEmpty()) {
-                    Text("Mais usados", color = color.copy(alpha = 0.6f), fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
+                    Text("Mais usados", color = color.copy(alpha = 0.6f), fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp).petObstacle("mais-usados-titulo"))
                     androidx.compose.foundation.layout.Row(
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
-                        modifier = Modifier.padding(bottom = 14.dp),
+                        modifier = Modifier.padding(bottom = 14.dp).petObstacle("mais-usados"),
                     ) {
                         most.forEach { entry ->
                             androidx.compose.foundation.layout.Box(
-                                Modifier.combinedClickableCompat(onClick = { onLaunch(entry) }, onLongClick = { onAppLongPress(entry) }),
+                                Modifier.launchOrigin().combinedClickableCompat(onClick = { tap(); onLaunch(entry) }, onLongClick = { onAppLongPress(entry) }),
                             ) { AppIcon(entry, settings.iconOverrides[entry.key], strokeColor, 28.dp, renderer) }
                         }
                     }
                 }
             }
-            Text(header, color = color.copy(alpha = 0.6f), fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
+            Text(header, color = color.copy(alpha = 0.6f), fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp).petObstacle("lista-titulo"))
+            // trocar de letra: a lista sai esmaecendo e a nova entra subindo de leve (sem salto)
+            androidx.compose.animation.AnimatedContent(
+                targetState = selected,
+                transitionSpec = {
+                    (androidx.compose.animation.fadeIn(Motion.fade(Motion.SHORT)) +
+                        androidx.compose.animation.slideInVertically(Motion.offset) { it / 10 }) togetherWith
+                        androidx.compose.animation.fadeOut(Motion.fade(Motion.SHORT)) using
+                        androidx.compose.animation.SizeTransform(clip = false) { _, _ -> Motion.spring() }
+                },
+                contentAlignment = Alignment.BottomStart,
+                modifier = Modifier.weight(1f, fill = false),
+                label = "letra",
+            ) { letter ->
+            val shown = if (letter == LetterIndex.STAR) favorites else groups[letter].orEmpty()
             LazyColumn(
                 verticalArrangement = Arrangement.Bottom,
-                modifier = Modifier.weight(1f, fill = false),
             ) {
-                items(shown, key = { it.key.encode() }) { entry ->
-                    val first = selected == LetterIndex.STAR && entry === shown.first()
-                    Box(Modifier.then(if (first) Modifier.offset(x = pushed) else Modifier)) {
+                itemsIndexed(shown, key = { _, it -> it.key.encode() }) { i, entry ->
+                    val first = letter == LetterIndex.STAR && entry === shown.first()
+                    // a lista é desenhada de baixo para cima: a cascata começa pelo item de baixo, perto do polegar
+                    Box(Modifier.cascadeIn(shown.size - 1 - i, resetSignal).then(if (first) Modifier.offset(x = pushed) else Modifier)) {
                         AppRow(
                             entry = entry,
                             override = settings.iconOverrides[entry.key],
@@ -128,11 +149,14 @@ fun OneHandMode(
                             onLongClick = { onAppLongPress(entry) },
                             tracksBadge = true,
                             onSwipe = if (settings.swipeAppActions) ({ onAppLongPress(entry) }) else null,
+                            petKey = "app:${entry.key.encode()}",
                         )
                     }
                 }
+                if (letter == LetterIndex.STAR) item(key = "adicionar") { AddFavoritesLine(color, Modifier.padding(start = 4.dp)) }
             }
-            musicSlotBottom()
+            }
+            Box(Modifier.petObstacle("musica-baixo")) { musicSlotBottom() }
             Box(Modifier.height(8.dp))
         }
         AlphabetBar(
@@ -141,6 +165,7 @@ fun OneHandMode(
             color = color,
             onSelect = { selected = it },
             onSearch = onSearch,
+            autoHide = settings.alphabetAutoHide,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .heightIn(max = half)
