@@ -101,7 +101,7 @@ fun runQuickAction(context: Context, a: QuickAction) {
         QuickAction.CALCULATOR -> open(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR), "Não achei a calculadora")
         QuickAction.CAMERA -> open(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Não achei o app de câmera")
         QuickAction.FOCUS -> com.brendon978.menulauncher.pet.GlitchFocusLive.requests.tryEmit(Unit)
-        QuickAction.LOCK -> com.brendon978.menulauncher.system.LockRequest.run()
+        QuickAction.LOCK -> com.brendon978.menulauncher.system.LockRequest.run(context)
         QuickAction.TORCH, QuickAction.DND -> Unit
     }
 }

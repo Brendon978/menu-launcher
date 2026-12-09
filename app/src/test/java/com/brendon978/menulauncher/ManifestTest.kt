@@ -10,6 +10,8 @@ import java.io.File
  * Acessibilidade: o Nubank bloqueou a conta do Brendon com ela ligada, e por isso ela tinha saído.
  * O dono decidiu (08/12/2026) trazer de volta só para "bloquear a tela" nos gestos, opcional e desligada
  * por padrão: um serviço mínimo, que não recebe eventos nem lê a tela. Este teste segura esse mínimo.
+ * Em 09/12/2026 o Nubank voltou a fechar com ele ligado: com WRITE_SECURE_SETTINGS o launcher liga o
+ * serviço só no instante do bloqueio (LockToggle).
  */
 class ManifestTest {
     private val manifest = File("src/main/AndroidManifest.xml").readText()
@@ -29,6 +31,10 @@ class ManifestTest {
         assertFalse(xml.contains("accessibilityFlags"))
         assertFalse(xml.contains("canPerformGestures"))
         assertFalse(xml.contains("canRequestFilterKeyEvents"))
+    }
+
+    @Test fun podeLigarEDesligarOServicoSozinho() {
+        assertTrue(manifest.contains("android.permission.WRITE_SECURE_SETTINGS"))
     }
 
     @Test fun semSobreposicao() {
