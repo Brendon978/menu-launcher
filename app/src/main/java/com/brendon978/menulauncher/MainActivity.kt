@@ -533,7 +533,7 @@ class MainActivity : ComponentActivity() {
                 else runCatching { openApp(key) }
             }
             GestureAction.FOCUS -> focusShortcut()
-            GestureAction.LOCK -> com.brendon978.menulauncher.system.LockRequest.run()
+            GestureAction.LOCK -> com.brendon978.menulauncher.system.LockRequest.run(this)
             GestureAction.NONE -> Unit
         }
     }
@@ -578,10 +578,13 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         registerScreenCaptureCallback(mainExecutor, screenCapture)
+        // acessibilidade só no instante do bloqueio: o Nubank fecha com ela ligada
+        com.brendon978.menulauncher.system.LockToggle.release(this)
     }
 
     override fun onStop() {
         unregisterScreenCaptureCallback(screenCapture)
+        com.brendon978.menulauncher.system.LockToggle.release(this)
         super.onStop()
     }
 
